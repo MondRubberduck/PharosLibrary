@@ -27,6 +27,7 @@ import zlib
 from pathlib import Path
 
 from asset_service import config, library_keys, library_map
+from asset_service.doctor import find_blender
 from asset_service.kinds import CARD_RE, COLLIDER_RE
 
 TILE = 256
@@ -305,12 +306,6 @@ def pick_keys(entries: list, limit: int = LIMIT) -> list:
     return picked
 
 
-# ------------------------------------------------------------- rendering
-def find_blender() -> str:
-    from asset_service.doctor import _find_blender
-    return _find_blender()
-
-
 _MAX_RESTARTS = 6           # Blender runs per batch after crashes
 
 
@@ -420,7 +415,7 @@ def build_sheets(db_path, root, folders=None, force: bool = False, limit: int = 
         nodes = [f for f in nodes if f.lower() in want]
     blender = blender if blender is not None else find_blender()
     index = load_index()
-    stats = {"sheets": 0, "skipped": 0, "tiles": 0, "failed": 0, "nodes": [], "missing": []}
+    stats = {"sheets": 0, "skipped": 0, "tiles": 0, "failed": 0, "nodes": []}
     for folder in sorted(nodes, key=str.lower):
         keys = pick_keys(per_node[folder], limit)
         if not keys:
@@ -450,8 +445,6 @@ def build_sheets(db_path, root, folders=None, force: bool = False, limit: int = 
         stats["sheets"] += 1
         log(f"  sheet: {placed} of {len(keys)} tiles -> {sheet_path(folder)}"
             + (f"  ({len(failed)} failed)" if failed else ""))
-    if not blender and stats["nodes"] and not dry_run:
-        stats["missing"].append("blender")
     return stats
 
 

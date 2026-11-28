@@ -522,8 +522,8 @@ def _blender_for_checks() -> str:
     env = os.environ.get("BLENDER_EXE", "")
     if env:
         return env if Path(env).is_file() else ""
-    from asset_service.doctor import _find_blender
-    return _find_blender()
+    from asset_service.doctor import find_blender
+    return find_blender()
 
 
 def test_scene_builder_in_blender():
@@ -1882,7 +1882,7 @@ def test_rig_path_follows_section_and_exists():
 
 def test_doctor_honours_blender_exe():
     """C12: doctor's docstring says Blender is found via BLENDER_EXE first,
-    but _find_blender() ignored it. An existing file wins; a set-but-
+    but find_blender() ignored it. An existing file wins; a set-but-
     missing path is ignored (falls through to PATH / install dirs). The
     install-dir pick is version-aware (lexical sort chose 5.9 over 5.10)."""
     from asset_service import doctor
@@ -1895,10 +1895,10 @@ def test_doctor_honours_blender_exe():
         missing = str(tmp / "missing" / "blender.exe")
         try:
             os.environ["BLENDER_EXE"] = str(exe)
-            got = doctor._find_blender()
+            got = doctor.find_blender()
             assert got == str(exe), f"BLENDER_EXE ignored: got {got!r}"
             os.environ["BLENDER_EXE"] = missing
-            assert doctor._find_blender() != missing, \
+            assert doctor.find_blender() != missing, \
                 "a set-but-missing BLENDER_EXE must be ignored"
             assert old_root is not None, "no BLENDER_WIN_ROOT constant"
             (tmp / "empty").mkdir()
@@ -1908,7 +1908,7 @@ def test_doctor_honours_blender_exe():
                 d = tmp / "BF" / f"Blender {ver}"
                 d.mkdir(parents=True)
                 (d / "blender.exe").write_bytes(b"")
-            got = doctor._find_blender()
+            got = doctor.find_blender()
             assert got and Path(got).parent.name == "Blender 5.10", \
                 f"picked {got!r}, want the highest version (5.10)"
         finally:
@@ -2510,7 +2510,7 @@ def test_doctor_finds_unreal_through_the_launcher_manifest():
             {"InstallLocation": str(tmp / "UE_5.5"), "AppName": "UE_5.5", "AppVersion": "5.5.1"},
             {"InstallLocation": str(tmp / "Fortnite"), "AppName": "Fortnite"}]}), encoding="utf-8")
         pat = (tmp / "UE_5.4" / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe").as_posix()
-        assert doctor._find_ue(manifest=man, patterns=(pat,)) == str(exes["5.8"])
+        assert doctor.find_ue(manifest=man, patterns=(pat,)) == str(exes["5.8"])
         # a custom install folder without the version in its name: the
         # launcher's AppName says it, and the newest still wins
         custom = tmp / "Engines" / "Unreal" / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
@@ -2520,9 +2520,9 @@ def test_doctor_finds_unreal_through_the_launcher_manifest():
         man2.write_text(json.dumps({"InstallationList": [
             {"InstallLocation": str(tmp / "Engines" / "Unreal"), "AppName": "UE_5.9", "AppVersion": "5.9.0"},
             {"InstallLocation": str(tmp / "UE_5.8"), "AppName": "UE_5.8", "AppVersion": "5.8.0"}]}), encoding="utf-8")
-        assert doctor._find_ue(manifest=man2, patterns=(pat,)) == str(custom)
-        assert doctor._find_ue(manifest=tmp / "missing.dat", patterns=(pat,)) == str(exes["5.4"])
-        assert doctor._find_ue(manifest=tmp / "missing.dat", patterns=(str(tmp / "none" / "*"),)) == ""
+        assert doctor.find_ue(manifest=man2, patterns=(pat,)) == str(custom)
+        assert doctor.find_ue(manifest=tmp / "missing.dat", patterns=(pat,)) == str(exes["5.4"])
+        assert doctor.find_ue(manifest=tmp / "missing.dat", patterns=(str(tmp / "none" / "*"),)) == ""
         assert doctor._ue_version(str(exes["5.8"])) == (5, 8) and doctor._ue_version("x") == (0, 0)
         old = os.environ.get("UE_EXE")
         os.environ["UE_EXE"] = str(exes["5.4"])

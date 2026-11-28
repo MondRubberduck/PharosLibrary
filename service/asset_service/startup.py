@@ -9,12 +9,11 @@ import json
 import os
 import sqlite3
 import subprocess
-import sys
 from pathlib import Path
 
 from asset_service import __version__ as _PHAROS_VERSION
 from asset_service import (api_library, audio_import, collection_import, config, db, folders_import,
-                           library_map, meshes_import, textures_import)
+                           ingest, library_map, meshes_import, textures_import)
 
 
 def source_files() -> list:
@@ -66,34 +65,16 @@ def _dirs_below(root, depth: int) -> list:
 
 def scan_jobs(db_path: str) -> list:
     """The scans `pharos.py ingest` runs, for the server to run itself
-    when their folder changed: (label, folder, command) for every model
-    folder (scanner.py), the audio folder without a crawl index
-    (scanner.py) and the animation section (measure.py --clips). The
-    sections come from the config file as written (a folder the map left
-    out has no entry; the defaults config fills in are not folders the
-    owner chose). Every job writes into the server's registry."""
-    root = Path(config.LIBRARY_ROOT)
-    here = Path(__file__).resolve().parent
+    when their folder changed (ingest.scan_jobs lists them). The sections
+    come from the config file as written: a folder the map left out has
+    no entry, and the defaults config fills in are not folders the owner
+    chose. Every job writes into the server's registry."""
     try:
         raw = json.loads(Path(config._CONFIG_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
-    sec = raw.get("sections") or {}
-    jobs = []
-    for f in raw.get("scan_folders") or []:
-        d = root / f
-        if d.is_dir():
-            jobs.append((f"models:{f}", d,
-                         [sys.executable, str(here / "scanner.py"), str(d), "--db", str(db_path)]))
-    audio = root / sec["audio"] if sec.get("audio") else None
-    if audio and audio.is_dir() and not (audio / "library_files.jsonl").is_file():
-        jobs.append(("audio", audio,
-                     [sys.executable, str(here / "scanner.py"), str(audio), "--db", str(db_path)]))
-    anim = root / sec["animation"] if sec.get("animation") else None
-    if anim and anim.is_dir():
-        jobs.append(("clips", anim, [sys.executable, str(here / "measure.py"), "--clips",
-                                     str(anim), "--db", str(db_path)]))
-    return jobs
+    return ingest.scan_jobs(Path(config.LIBRARY_ROOT), raw.get("sections") or {},
+                            raw.get("scan_folders"), db_path)
 
 
 def _registry_knows(db_path: str, label: str, folder) -> bool:

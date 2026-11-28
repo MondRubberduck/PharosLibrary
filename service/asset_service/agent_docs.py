@@ -565,10 +565,10 @@ def generate(db_path: str | None = None, repo_hint: str | None = None) -> list[P
         base=base, py=py, **c)
     api = (API_TEMPLATE.replace("{generated}", stamp)
            .replace("http://127.0.0.1:8765", base))
-    from .doctor import _find_blender
+    from .doctor import find_blender
     scene = SCENE_TEMPLATE.format(
         generated=stamp, repo=repo, base=base, py=py,
-        blender=_find_blender() or "blender")
+        blender=find_blender() or "blender")
 
     paths = []
     for name, body in (("AGENT_START_HERE.md", start), ("AGENT_API.md", api),

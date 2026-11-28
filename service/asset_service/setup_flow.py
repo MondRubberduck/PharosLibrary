@@ -94,7 +94,7 @@ def api_fs_list(path: str) -> tuple:
 
 
 # ------------------------------------------------------------------ state
-def _public_progress() -> dict:
+def progress() -> dict:
     with _LOCK:
         return {"state": _STATE["state"], "job": _STATE["job"],
                 "lines": _STATE["lines"][-400:], "error": _STATE["error"],
@@ -137,7 +137,7 @@ def api_state(server_mode: str) -> dict:
            "default_registry_dir": str(Path.home() / ".pharos" / "registry"),
            "map_file": str(library_map.PATH) if configured else "",
            "rows": 0, "pending": [], "unconfirmed": 0, "summary": [],
-           "next": [], "progress": _public_progress()}
+           "next": [], "progress": progress()}
     if configured:
         try:
             rows = library_map.load()
@@ -257,10 +257,6 @@ def begin(job: str, body: dict, on_configured=None, on_indexed=None) -> tuple:
 
     threading.Thread(target=run, name=f"pharos-setup-{job}", daemon=True).start()
     return {"ok": True, "job": job, "state": "running"}, 202
-
-
-def progress() -> dict:
-    return _public_progress()
 
 
 def doctor_verdict() -> dict:

@@ -22,12 +22,11 @@ import argparse
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 from pathlib import Path
 
-from . import config, library_map
+from . import config, doctor, library_map
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -82,14 +81,8 @@ def _refuse(undecided: list, action: str, what: str) -> int:
     return 0
 
 
-def _blender() -> str:
-    from .doctor import _find_blender
-    return _find_blender()
-
-
 def _ue() -> str:
-    from .doctor import _find_ue
-    return os.environ.get("UE_EXE", "").strip() or _find_ue()
+    return os.environ.get("UE_EXE", "").strip() or doctor.find_ue()
 
 
 def _needs_relink(manifest) -> bool:
@@ -282,7 +275,7 @@ def extract(argv: list) -> int:
     undecided = und_k + und_f
     if not kits and not files:
         return _refuse(undecided, "extract", "Blender")
-    if not args.dry_run and not _blender():
+    if not args.dry_run and not doctor.find_blender():
         _say("cannot extract: Blender not found (set BLENDER_EXE, or install Blender 4.x/5.x)")
         return 2
     # the pipeline scripts read kitbash_root / skip dirs from the config: make
@@ -346,11 +339,7 @@ def previews(argv: list) -> int:
          f"has not recorded yet and uploads the result; keep the tab open)")
     if args.dry_run:
         return 0
-    s = socket.socket()
-    s.settimeout(0.5)
-    up = s.connect_ex((host, port)) == 0
-    s.close()
-    if not up:
+    if not doctor.port_busy(host, port):
         _say("the server is not running: start it (pharos.py serve), then open that page")
         return 2
     import webbrowser
@@ -362,7 +351,7 @@ def _render_models(args) -> int:
     """Contact sheets per folder node, or tiles for given keys: one
     Blender pass per run, resumable (rendered tiles are kept)."""
     from . import sheets
-    blender = sheets.find_blender()
+    blender = doctor.find_blender()
     if not blender and not args.dry_run:
         _say("cannot render: Blender not found (set BLENDER_EXE, or install Blender 4.x/5.x)")
         return 2
