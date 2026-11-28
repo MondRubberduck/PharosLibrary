@@ -26,8 +26,10 @@
 #   --verify-only       skip the engine step; just re-verify the current manifest
 #
 # Exit codes: 0 pass, 2 bad usage, 3 discovery failed, 4 sandbox guard failed,
-#             5 engine run produced no result, 6 verification failed,
-#             7 the relink's own verdict is FAIL (see the report)
+#             5 engine run produced no result,
+#             7 the run's verdict is FAIL: the verifier's result or the
+#               relink's own report says so (the status file names which),
+#             6 the verifier exited non-zero although its result says PASS
 set -uo pipefail
 
 UE_EXE="${UE_EXE:-}"   # e.g. "/c/Program Files/Epic Games/UE_5.7/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"

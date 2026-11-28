@@ -35,7 +35,7 @@ Everything in this package treats the library as read-only, except its
 own _Agent_Files folder and the Exports folder of a pack it converts.
 """
 
-__version__ = "1.0.3"
+__version__ = "1.1.0"
 
 import sys as _sys
 

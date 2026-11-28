@@ -25,6 +25,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fbxfix as F  # noqa: E402  (hand-built FBX files)
+from fbxfix import png as _png  # noqa: E402
 from test_fresh_install import _min_fbx  # noqa: E402  (shared FBX fixture)
 from asset_service import (api_anim, api_audio, api_collection, api_library, api_meshes,  # noqa: E402
                            api_textures, browse, config, pages, served_files, startup)
@@ -262,18 +264,6 @@ def test_drivers_print_sandbox_remediation():
             assert r.returncode == 2, (driver, r.returncode, combined[-200:])
             assert "make_sandbox.py" in combined, \
                 f"{driver} no longer points at the generator: {combined[-300:]}"
-
-
-def _png(w=1, h=1):
-    import zlib
-    def chunk(t, d):
-        c = t + d
-        return (struct.pack(">I", len(d)) + c
-                + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF))
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
-    raw = b"".join(b"\x00" + b"\x10\x20\x30" * w for _ in range(h))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
 def _jpeg(w=3, h=2):
@@ -1921,15 +1911,6 @@ def test_doctor_honours_blender_exe():
                     os.environ[k] = v
 
 
-def _fbxfix():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "fbxfix", str(REPO / "tests" / "fbxfix.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def test_measure_reads_the_facts_of_every_format():
     """One read of a file gives size and corners in metres, units and up
     axis, the pivot class, materials, UV layers, skin and bones, LOD and
@@ -1939,7 +1920,6 @@ def test_measure_reads_the_facts_of_every_format():
     import json
     import tempfile
     from asset_service import measure
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         # a 1 m cube on the ground in a Y-up cm file, two UV layers, two
@@ -2117,7 +2097,6 @@ def test_measure_folder_caches_by_size_and_mtime():
     import os
     import tempfile
     from asset_service import measure, config
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "Lib"
         (root / "Models" / "A").mkdir(parents=True)
@@ -2164,7 +2143,6 @@ def test_clips_and_folders_tables_from_measured_records():
     import sqlite3
     import tempfile
     from asset_service import clips_import, folders_import, library_map, config, db
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "Lib"
         anim = root / "Animation"
@@ -2604,7 +2582,6 @@ def test_measure_counts_a_files_models_and_their_nesting():
     cheap FBX triangle counter reads the index arrays alone and agrees
     with the full reader."""
     from asset_service import measure, fbx_dims
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         one = F.fbx_bytes([F.global_settings(), F.objects(F.box_mesh(), F.model(1, "Cube", "Mesh")),
@@ -2765,7 +2742,6 @@ def test_recipe_rows_take_the_measured_corners_of_their_exported_file():
     After the scan of its Exports the import gives the row the parked scan
     row's measured corners, sizes and pivot, so placed_bbox is exact."""
     import sqlite3
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         lib = tmp / "Lib"
@@ -3381,7 +3357,6 @@ def test_verifier_warns_when_the_fbx_holds_more_geometry_than_the_manifest():
     the Nanite source (8,514 vs 4,754,752 once): the verifier compares the
     largest files' triangle counts and warns, advisory only (PASS stays
     PASS); the status carries the count as a gap."""
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         exports = Path(tmp) / "NanPack" / "Exports"
         (exports / "FBX").mkdir(parents=True)

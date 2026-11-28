@@ -221,21 +221,22 @@ class Handler(BaseHTTPRequestHandler):
     def _revalidated(self, path: Path, ctype: str):
         """A rendered file. A re-render replaces the bytes under the same
         name, so it is never immutable: the client revalidates, and a 304
-        keeps that cheap."""
+        keeps that cheap. The bytes are read before the first header goes
+        out, so a file replaced or removed mid-request still gets an
+        answer whose length matches its body (they are small: a picture,
+        a few seconds of video)."""
         stat = path.stat()
         etag = f'"{stat.st_size:x}-{int(stat.st_mtime):x}"'
         fresh = self.headers.get("If-None-Match") == etag
+        body = b"" if fresh else path.read_bytes()
         self.send_response(304 if fresh else 200)
         if not fresh:
             self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-cache")
         self.send_header("ETag", etag)
-        self.send_header("Content-Length", "0" if fresh else str(stat.st_size))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        if not fresh and not getattr(self, "_head_only", False):
-            with path.open("rb") as fh:
-                while chunk := fh.read(65536):
-                    self.wfile.write(chunk)
+        self._write(body)
 
     def _json_body(self):
         """(body, err) for the JSON-mutating endpoints. Enforces an
@@ -336,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
         rng = self.headers.get("Range")
         if rng and rng.startswith("bytes="):
             try:
-                first, _, last = rng[6:].partition("-")
+                first, last = (rng[6:].split("-") + [""])[:2]
                 if first:                         # "bytes=A-B" / "bytes=A-"
                     start, end = int(first), (int(last) if last else size - 1)
                 else:                             # "bytes=-N": the LAST N bytes

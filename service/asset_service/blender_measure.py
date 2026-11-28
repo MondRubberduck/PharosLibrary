@@ -26,17 +26,6 @@ def scene_scale() -> float:
         return 1.0
 
 
-def pivot_class(lo, hi, origin, up=2):
-    """Where `origin` sits in the box [lo, hi]: base-centre, corner,
-    centre, top, outside, other. measure.py's rule (the stdlib pass and
-    the Blender pass write interchangeable rows), asked about a point
-    instead of the file's origin."""
-    if lo is None or hi is None:
-        return None
-    return measure.pivot_class([lo[i] - origin[i] for i in range(3)],
-                               [hi[i] - origin[i] for i in range(3)], up)
-
-
 def _corners(objects, scale):
     lo = [1e18] * 3
     hi = [-1e18] * 3
@@ -79,7 +68,8 @@ def object_record(o, scale=None, source="", section="", kind="blend") -> dict:
         "bbox_min_m": lo, "bbox_max_m": hi, "location_m": loc,
         "materials": [s.material.name for s in o.material_slots if s.material],
         "uv_layers": len(me.uv_layers), "units": "m", "up_axis": "Z",
-        "pivot": pivot_class(lo, hi, loc, 2) if lo else None,
+        # measure.py's rule: both passes write interchangeable rows
+        "pivot": measure.pivot_class(lo, hi, 2, loc),
         "measured_by": "blender",
     }
 

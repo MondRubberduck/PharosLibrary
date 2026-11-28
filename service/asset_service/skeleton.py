@@ -152,7 +152,7 @@ def describe(path) -> dict | None:
             "signature": signature(names)} if names else None
 
 
-def _names(path, cache) -> list[str]:
+def cached_names(path, cache) -> list[str]:
     """bone_names through the optional cache. Size and mtime are part of
     the key, so a changed file is read again instead of answered stale."""
     if cache is None:

@@ -130,9 +130,10 @@ def _pretty_folder(folder: str) -> str:
 
 
 def _stored_skeletons(rows: list, bodies: dict, root: Path) -> dict:
-    """pack_skeletons from the clips table's stored bone names: no file is
-    opened for a clip; a body without stored names is read once."""
-    body_names = {b: (names if names is not None else skeleton._names(b, _skel_cache))
+    """The skeleton variants of each pack folder and the characters that
+    fit them, from the clips table's stored bone names: no file is opened
+    for a clip; a body without stored names is read once."""
+    body_names = {b: (names if names is not None else skeleton.cached_names(b, _skel_cache))
                   for b, names in bodies.items()}
     out: dict = {}
     for r in rows:

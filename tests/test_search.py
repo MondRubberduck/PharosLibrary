@@ -474,9 +474,9 @@ def test_pack_list_links_the_purchase_with_its_store_images():
     assert [p.get("image_count") for p in pack.get("purchases") or []] == [7], pack
 
 
-def _drive(path, method="GET", body=b""):
+def _exchange(path, method="GET", body=b"", headers=()):
     """One request through the real Handler, in-process (no socket):
-    returns (status, parsed JSON or raw bytes)."""
+    the raw answer, status line and headers included."""
     import io
     from email.message import Message
     h = browse.Handler.__new__(browse.Handler)
@@ -490,10 +490,17 @@ def _drive(path, method="GET", body=b""):
     if body:
         hd["Content-Type"] = "application/json"
         hd["Content-Length"] = str(len(body))
+    for name, value in dict(headers).items():
+        hd[name] = value
     h.headers = hd
     h.log_message = lambda *a, **k: None
     (h.do_GET if method == "GET" else h.do_POST)()
-    raw = h.wfile.getvalue()
+    return h.wfile.getvalue()
+
+
+def _drive(path, method="GET", body=b""):
+    """_exchange, read: (status, parsed JSON or raw bytes)."""
+    raw = _exchange(path, method, body)
     status = int(raw.split(b" ", 2)[1])
     data = raw.split(b"\r\n\r\n", 1)[1]
     try:
@@ -1646,6 +1653,45 @@ def test_skeleton_signature_family_overlap():
     assert sk.overlap([], _SKEL_UE) == 0.0 and sk.overlap(_SKEL_UE, []) == 0.0
 
 
+def test_skeleton_fits_needs_the_overlap_and_a_quarter_of_the_bones():
+    sk = _skel_mod()
+    # a character's own extras (hair, skirt) do not stop the match
+    assert sk.fits(_SKEL_UE, _SKEL_UE + ["hair_01", "skirt_01"])
+    assert sk.fits(_SKEL_CC, _SKEL_CC)
+    assert not sk.fits(_SKEL_UE, _SKEL_CC)
+    assert not sk.fits(_SKEL_UE, ["Trunk", "Leg_FL", "Leg_FR", "Tail_01"])
+    # one bone, and the mannequin owns a "root" too: 100 % of the smaller
+    # set, but a lamp cannot play a vaulting clip
+    assert sk.overlap(_SKEL_UE, ["root"]) == 1.0
+    assert not sk.fits(_SKEL_UE, ["root"]), "a one-bone prop fits a full rig"
+    # the line is a quarter of the clip's bones: 2 of 8 fit, 1 of 8 does not
+    assert sk.fits(_SKEL_UE, _SKEL_UE[:2]) and not sk.fits(_SKEL_UE, _SKEL_UE[:1])
+
+
+def test_skeleton_cached_names_follow_path_size_and_mtime():
+    sk = _skel_mod()
+    with tempfile.TemporaryDirectory() as tmp:
+        clip = Path(tmp) / "idle_0.fbx"
+        clip.write_bytes(_skel_clip(7400, _SKEL_CC))
+        cache = {}
+        assert sk.cached_names(clip, cache) == _SKEL_CC
+        assert len(cache) == 1 and all(isinstance(k, tuple) and len(k) == 3 for k in cache), \
+            f"cache keys are (path, size, mtime): {list(cache)}"
+        # the cache is USED: same size + mtime, different bytes -> the
+        # stored answer is served without opening the file
+        st = os.stat(clip)
+        clip.write_bytes(b"\x00" * st.st_size)
+        os.utime(clip, ns=(st.st_atime_ns, st.st_mtime_ns))
+        assert sk.cached_names(clip, cache) == _SKEL_CC, "the cache was not used"
+        # ... and without a cache the file is read for real
+        assert sk.cached_names(clip, None) == []
+        # a changed file (new mtime) is a cache miss, not a stale answer
+        os.utime(clip, ns=(st.st_atime_ns, st.st_mtime_ns + 5 * 10 ** 9))
+        assert sk.cached_names(clip, cache) == [], "stale cache entry served for a changed file"
+        # a file that is gone answers empty instead of raising
+        assert sk.cached_names(Path(tmp) / "gone.fbx", cache) == []
+
+
 # ---------------------------------------------------------------------------
 # one row per file: scanner vs richer sources
 # ---------------------------------------------------------------------------
@@ -2323,6 +2369,50 @@ def test_clips_api_serves_measured_facts_and_filters():
                 ["Animation/Walks/Sub/walk_back.fbx", "Animation/Walks/walk_fwd.fbx"]
         finally:
             config.DB_PATH, config.LIBRARY_ROOT = old, old_root
+
+
+def test_sounds_answer_ranges_and_pictures_revalidate():
+    """What the page's player and the browser cache rely on: /audiofile
+    answers a byte range (the forms no real client sends are read as they
+    always were), and a rendered picture carries an ETag that turns the
+    next request into a 304."""
+    from asset_service import sheets
+
+    def ask(path, **headers):
+        head, _, body = _exchange(path, headers=headers).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        return int(lines[0].split(" ")[1]), dict(ln.split(": ", 1) for ln in lines[1:]), body
+
+    with tempfile.TemporaryDirectory() as tmp:
+        old_audio, old_prev = config.AUDIO_ROOT, config.PREVIEW_DIR
+        config.AUDIO_ROOT, config.PREVIEW_DIR = Path(tmp) / "Audio", Path(tmp) / "previews"
+        try:
+            config.AUDIO_ROOT.mkdir()
+            data = bytes(range(100))
+            (config.AUDIO_ROOT / "tone.wav").write_bytes(data)
+            url = "/audiofile?path=tone.wav"
+            st, hd, body = ask(url)
+            assert st == 200 and body == data and hd["Accept-Ranges"] == "bytes", (st, hd)
+            for rng, (a, b) in (("bytes=10-19", (10, 19)), ("bytes=90-", (90, 99)),
+                                ("bytes=-5", (95, 99)), ("bytes=50-500", (50, 99)),
+                                ("bytes=0-9-", (0, 9)), ("bytes=-5-", (95, 99)), ("bytes=0--5", (0, 99))):
+                st, hd, body = ask(url, Range=rng)
+                assert st == 206 and body == data[a:b + 1] \
+                    and hd["Content-Range"] == f"bytes {a}-{b}/100", (rng, st, hd)
+            st, hd, body = ask(url, Range="bytes=x-y")
+            assert st == 200 and body == data, "an unreadable range is the whole file"
+
+            key = "Props/crate.fbx"
+            sheets.write_png(sheets.tile_path(key), 2, 2, [b"\x10\x20\x30" * 2] * 2)
+            pic = "/render/" + sheets.tile_hash(key) + ".png"
+            st, hd, body = ask(pic)
+            assert st == 200 and hd["Cache-Control"] == "no-cache" \
+                and int(hd["Content-Length"]) == len(body) > 0, (st, hd)
+            again, hd2, body2 = ask(pic, **{"If-None-Match": hd["ETag"]})
+            assert again == 304 and body2 == b"" and hd2["ETag"] == hd["ETag"], (again, hd2)
+            assert ask(pic, **{"If-None-Match": '"another"'})[0] == 200
+        finally:
+            config.AUDIO_ROOT, config.PREVIEW_DIR = old_audio, old_prev
 
 
 def test_pictures_are_served_and_named():

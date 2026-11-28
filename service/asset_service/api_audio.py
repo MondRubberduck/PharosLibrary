@@ -109,5 +109,5 @@ def item(params: dict) -> dict:
     if error:
         return error
     r["relfull"] = (config.AUDIO_ROOT / r["rel"]).as_posix()
-    r["tags"] = r["tags"][:18]
+    r["tags"] = list(r["tags"])[:18]
     return r

@@ -81,10 +81,12 @@ def _units(scale) -> str:
     return f"x{scale:g}cm"
 
 
-def pivot_class(lo, hi, up: int) -> str | None:
+def pivot_class(lo, hi, up: int, origin=(0.0, 0.0, 0.0)) -> str | None:
     """Where the origin sits in the box: base-centre (the ground contact
     under the middle, what placement wants), corner, centre, top, or
-    outside the box. `up` is the index of the vertical axis."""
+    outside the box. `up` is the index of the vertical axis; `origin` is
+    the point asked about, the file's own origin unless given (Blender
+    asks about an object's location in a world-space box)."""
     if lo is None or hi is None or any(h < l for l, h in zip(lo, hi)):
         return None
     size = [h - l for l, h in zip(lo, hi)]
@@ -96,11 +98,11 @@ def pivot_class(lo, hi, up: int) -> str | None:
         if size[i] <= tol:
             # a flat axis (a card, a plane): centred when the origin lies in
             # the slab, else the origin is off the geometry
-            if lo[i] - tol <= 0.0 <= hi[i] + tol:
+            if lo[i] - tol <= origin[i] <= hi[i] + tol:
                 pos.append(0.5)
                 continue
             return "outside"
-        pos.append((0.0 - lo[i]) / size[i])
+        pos.append((origin[i] - lo[i]) / size[i])
     if any(p < -0.05 or p > 1.05 for p in pos):
         return "outside"
     horiz = [pos[i] for i in range(3) if i != up]

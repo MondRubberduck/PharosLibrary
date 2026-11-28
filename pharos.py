@@ -12,7 +12,8 @@
                                    the engine chains the map's decisions allow
     python pharos.py docs          regenerate the agent entry files (_Agent_Files)
     python pharos.py survey | measure
-                                   read-only: classify folders, measure a file
+                                   classify folders, print a file's facts: both
+                                   read-only (measure --clips / --index write)
 
 `python pharos.py` alone prints the full list (asset_service/__main__.py).
 """

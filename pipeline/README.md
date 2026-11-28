@@ -85,9 +85,11 @@ cd ../.. && python pharos.py ingest  # imports the records
 Chain 3 covers every top-level folder that `pharos.py ingest` does not
 handle itself (the animation section, the scan folders, converted packs
 and exported kits): in practice the `.blend` folders ingest asked about.
-A folder the library map leaves out (`pharos.py map set "<folder>"
-include=no`) is skipped; to narrow a run
-that was too broad, delete `<library>/_Agent_Files/native_models.jsonl`
+A top-level folder the library map leaves out is skipped: the chain
+reads `indexer_skip_dirs` from the config, which `pharos.py ingest`,
+`extract` and `map apply` write from the map (after `map set "<folder>"
+include=no`, run `pharos.py map apply` before a hand-run chain). To
+narrow a run that was too broad, delete `<library>/_Agent_Files/native_models.jsonl`
 first (a near-empty result never replaces a large live index on its
 own). Both Blender chains measure through
 `service/asset_service/blender_measure.py`, the same record shape
