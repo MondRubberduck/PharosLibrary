@@ -1836,7 +1836,7 @@ def test_no_hardcoded_animation_section():
     import re
     svc = REPO / "service"
     server = ["asset_service/browse.py", "asset_service/pages.py", "asset_service/startup.py",
-              "asset_service/files.py"] + sorted(
+              "asset_service/served_files.py"] + sorted(
         "asset_service/" + p.name for p in (svc / "asset_service").glob("api_*.py"))
     assert len(server) >= 10, server
     for rel in ["asset_service/doctor.py", "asset_service/agent_docs.py", "pharos_mcp_server.py"] + server:
