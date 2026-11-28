@@ -19,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 
 from asset_service import config, library_map
-from asset_service.keys import lib_rel
+from asset_service.library_keys import lib_rel
 
 FOLDERS_DDL = """
 CREATE TABLE IF NOT EXISTS folders (

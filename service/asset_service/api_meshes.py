@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote as url_quote
 
-from asset_service import api_collection, api_library, config, db, keys, library_map, sheets
+from asset_service import api_collection, api_library, config, db, library_keys, library_map, sheets
 from asset_service.kinds import CARD_RE, COLLIDER_RE, LOD_RE
 from asset_service import textmatch as tm
 from asset_service.api_common import Params, listing, match_rows, page_of, parse_query, suggest
@@ -96,7 +96,7 @@ def _mesh_light_rows() -> list:
         obj = r.get("object_name")
         if obj and obj != r["name"]:
             r["_mname"] = f"{r['name']} {obj}"
-    keys.mesh_keys(rows)
+    library_keys.mesh_keys(rows)
     look = library_map.Lookup(api_library.tag_rows())
     for r in rows:
         r["_ptag"] = look(r["_file"])
@@ -683,7 +683,7 @@ def item(params: dict) -> dict:
             by_file.setdefault(r["_file"].lower(), []).append(r["key"])
     found, missing, candidates = [], [], {}
     for k in keys:
-        norm = keys.lib_rel(k).lower()
+        norm = library_keys.lib_rel(k).lower()
         r = by_key.get(norm)
         if r is None:
             if norm in by_file:
@@ -781,7 +781,7 @@ def packs() -> dict:
         dirs = folders.get(m["pack"]) or set()
         styles, ptags = set(), []
         for d in dirs:
-            pt = look(keys.lib_rel(d) + "/f")
+            pt = look(library_keys.lib_rel(d) + "/f")
             if pt:
                 styles.update(pt["styles"])
                 ptags += [x for x in pt["tags"] if x not in ptags]

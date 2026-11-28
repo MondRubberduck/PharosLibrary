@@ -26,7 +26,7 @@ import time
 import zlib
 from pathlib import Path
 
-from asset_service import config, keys, library_map
+from asset_service import config, library_keys, library_map
 from asset_service.kinds import CARD_RE, COLLIDER_RE
 
 TILE = 256
@@ -253,7 +253,7 @@ def mesh_keys(db_path, root: Path, rows_map: dict | None = None) -> dict:
             "FROM meshes WHERE on_disk = 1 AND fbx != ''")]
     finally:
         conn.close()
-    keys.mesh_keys(rows, root)
+    library_keys.mesh_keys(rows, root)
     out: dict = {}
     for r in rows:
         key, rel = r["key"], r["_file"]

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from asset_service import config, keys, textures_import
+from asset_service import config, library_keys, textures_import
 from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query, row_by_id,
                                       row_context, suggest, table_rows)
 
@@ -130,7 +130,7 @@ def search(params: dict) -> dict:
         if meta.get("maps"):
             entry["maps"] = sorted(meta["maps"])  # roles; paths: /api/textures/item
         # the set's folder: a scene manifest's textures[] needs it
-        entry["folder"] = keys.lib_rel(r["folder"] or "")
+        entry["folder"] = library_keys.lib_rel(r["folder"] or "")
         items.append(entry)
     resp = listing(q, page, size, len(matched), mode, items,
                    # a set's folder is root + "/" + folder
