@@ -26,6 +26,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_fresh_install import _min_fbx  # noqa: E402  (shared FBX fixture)
+from asset_service import (api_anim, api_audio, api_collection, api_library, api_meshes,  # noqa: E402
+                           api_textures, browse, config, pages, served_files, startup)
 
 
 from _runner import Skip  # noqa: E402
@@ -456,9 +458,9 @@ def test_templates_have_no_extraction_artifacts():
         data = f.read_bytes()
         assert b"\\\\" not in data, \
             f"{f.name} still carries Python-string escape artifacts"
-    src = (REPO / "service" / "asset_service" / "browse.py").read_text(
-        encoding="utf-8")
-    assert '"""<!doctype' not in src, "a page is still inline in browse.py"
+    for mod in ("browse.py", "pages.py"):
+        src = (REPO / "service" / "asset_service" / mod).read_text(encoding="utf-8")
+        assert '"""<!doctype' not in src, f"a page is still inline in {mod}"
     for name in ("viewer", "animation", "dashboard", "batchrender", "tags", "setup"):
         assert (REPO / "service" / "asset_service" / "templates" / f"{name}.html").is_file(), name
 
@@ -1767,7 +1769,7 @@ def test_anim_counts_follow_configured_section():
     clips live in e.g. 'Mocap' read 0 clips and doctor never said READY.
     All counts must use the configured section, and agree with the API."""
     import sqlite3
-    from asset_service import agent_docs, browse, config, db, doctor
+    from asset_service import agent_docs, config, db, doctor
     assert hasattr(db, "anim_clip_count"), "no shared db.anim_clip_count"
     with tempfile.TemporaryDirectory() as td:
         dbp = Path(td) / "a.sqlite"
@@ -1793,15 +1795,15 @@ def test_anim_counts_follow_configured_section():
             assert db.anim_clip_count(conn, "Animation") == 0
         finally:
             conn.close()
-        old_sec, old_db = config.SECTIONS.get("animation"), browse._DB_PATH
+        old_sec, old_db = config.SECTIONS.get("animation"), config.DB_PATH
         config.SECTIONS["animation"] = "Mocap"
-        browse._DB_PATH = str(dbp)
+        config.DB_PATH = str(dbp)
         try:
             counts, _ = doctor._section_counts(str(dbp))
             assert counts.get("anim_packs") == 2, \
                 f"doctor anim_packs={counts.get('anim_packs')} (want 2)"
             c = agent_docs._counts(str(dbp))
-            api = browse.api_anim_clips({})["total"]
+            api = api_anim.search({})["total"]
             assert c["clips"] == api == 3, f"docs={c['clips']} api={api}"
             assert c.get("unmeasured") == 2, \
                 f"docs unmeasured={c.get('unmeasured')} (want 2)"
@@ -1825,7 +1827,7 @@ def test_anim_counts_follow_configured_section():
                 assert n == 3, f"MCP animation_clips={n} (want 3)"
         finally:
             config.SECTIONS["animation"] = old_sec
-            browse._DB_PATH = old_db
+            config.DB_PATH = old_db
 
 
 def test_no_hardcoded_animation_section():
@@ -1833,14 +1835,17 @@ def test_no_hardcoded_animation_section():
     count query and no served rig/clip path may spell it out."""
     import re
     svc = REPO / "service"
-    for rel in ("asset_service/doctor.py", "asset_service/agent_docs.py",
-                "pharos_mcp_server.py", "asset_service/browse.py"):
+    server = ["asset_service/browse.py", "asset_service/pages.py", "asset_service/startup.py",
+              "asset_service/files.py"] + sorted(
+        "asset_service/" + p.name for p in (svc / "asset_service").glob("api_*.py"))
+    assert len(server) >= 10, server
+    for rel in ["asset_service/doctor.py", "asset_service/agent_docs.py", "pharos_mcp_server.py"] + server:
         src = (svc / rel).read_text(encoding="utf-8")
         assert "pack::Animation/" not in src, \
             f"{rel} still hard-codes the pack::Animation/ prefix"
-    src = (svc / "asset_service" / "browse.py").read_text(encoding="utf-8")
-    hits = re.findall(r"""['"]Animation/""", src)
-    assert not hits, f"browse.py: {len(hits)} literal 'Animation/...' paths"
+    for rel in server:
+        hits = re.findall(r"""['"]Animation/""", (svc / rel).read_text(encoding="utf-8"))
+        assert not hits, f"{rel}: {len(hits)} literal 'Animation/...' paths"
 
 
 def test_rig_path_follows_section_and_exists():
@@ -1849,32 +1854,29 @@ def test_rig_path_follows_section_and_exists():
     'DONE -- 0 rendered, 0 failed'. The rig path now derives from the
     configured section, is used only when the file exists, reaches the
     pages from the server, and a batch run with no lane counts failures."""
-    from asset_service import browse
-    assert hasattr(browse, "_rig_rel") and hasattr(browse, "_with_rig"), \
-        "no rig-path resolver / page filler"
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        assert browse._rig_rel("Mocap", root) == "", "absent rig not ''"
-        rig = root / "Mocap" / browse._RIG_SUBPATH
+        assert api_anim.rig_rel("Mocap", root) == "", "absent rig not ''"
+        rig = root / "Mocap" / api_anim.RIG_SUBPATH
         rig.parent.mkdir(parents=True)
         rig.write_bytes(b"x")
-        assert browse._rig_rel("Mocap", root) == \
-            "Mocap/" + browse._RIG_SUBPATH
-        assert browse._rig_rel("Animation", root) == ""
-    orig = browse._rig_rel
+        assert api_anim.rig_rel("Mocap", root) == \
+            "Mocap/" + api_anim.RIG_SUBPATH
+        assert api_anim.rig_rel("Animation", root) == ""
+    orig = api_anim.rig_rel
     try:
-        browse._rig_rel = lambda *a, **k: ""
+        api_anim.rig_rel = lambda *a, **k: ""
         for name in ("VIEWER_PAGE", "ANIM_PAGE", "BATCH_PAGE"):
-            page = getattr(browse, name)
+            page = getattr(pages, name)
             assert "{{RIG_REL}}" in page, f"{name}: rig not server-filled"
-            assert "{{RIG_REL}}" not in browse._with_rig(page), name
-        assert 'DUMMY=""' in browse._with_rig(browse.BATCH_PAGE)
-        browse._rig_rel = lambda *a, **k: 'M"x</script>'
-        assert '"M\\"x\\u003c/script>"' in browse._with_rig(
-            browse.BATCH_PAGE), "rig path not escaped for a JS string"
+            assert "{{RIG_REL}}" not in pages.with_rig(page), name
+        assert 'DUMMY=""' in pages.with_rig(pages.BATCH_PAGE)
+        api_anim.rig_rel = lambda *a, **k: 'M"x</script>'
+        assert '"M\\"x\\u003c/script>"' in pages.with_rig(
+            pages.BATCH_PAGE), "rig path not escaped for a JS string"
     finally:
-        browse._rig_rel = orig
-    assert "if(!lanes.length)" in browse.BATCH_PAGE, \
+        api_anim.rig_rel = orig
+    assert "if(!lanes.length)" in pages.BATCH_PAGE, \
         "/batchrender with no render lane must count every clip as failed"
 
 
@@ -2575,24 +2577,23 @@ def test_placed_bbox_follows_the_builder():
     or not); an OBJ holding one object is re-pivoted to its footprint
     centre on its base; null only for a row not measured from the file
     (a manifest row whose exported file was never scanned)."""
-    from asset_service import browse
     row = {"bbox_min_x": 4.92, "bbox_min_y": -1.0, "bbox_min_z": 0.0,
            "bbox_max_x": 11.30, "bbox_max_y": 1.0, "bbox_max_z": 3.0, "fbx": "D:/Lib/Props/a.fbx"}
     corners = [[4.92, -1.0, 0.0], [11.3, 1.0, 3.0]]
-    assert browse._placed_bbox(row, {"pivot": "corner"}) == corners
-    assert browse._placed_bbox(row, {"pivot": "base-centre", "mesh_models": 1}) == corners
-    assert browse._placed_bbox(row, {"pivot": "centre", "mesh_models": 2}) == corners
-    assert browse._placed_bbox(row, {"pivot": "centre", "nested_mesh": True}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "corner"}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "base-centre", "mesh_models": 1}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "centre", "mesh_models": 2}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "centre", "nested_mesh": True}) == corners
     obj = {**row, "fbx": "D:/Lib/Props/a.obj"}
     base_centre = [[-3.19, -1.0, 0.0], [3.19, 1.0, 3.0]]
-    assert browse._placed_bbox(obj, {"pivot": "corner"}) == base_centre
-    assert browse._placed_bbox(obj, {"pivot": "centre"}) == base_centre
-    assert browse._placed_bbox(obj, {"pivot": "centre", "mesh_models": 3}) == corners   # several keep their layout
-    assert browse._placed_bbox(row, {}) is None and browse._placed_bbox(row, None) is None
-    assert browse._placed_bbox({"bbox_min_x": None, "fbx": "x.obj"}, {"pivot": "centre"}) is None
-    item = browse._mesh_extras({**obj, "facts": json.dumps({"pivot": "base-centre"}), "recipe": {}, "meta": {}})
+    assert api_meshes.placed_bbox(obj, {"pivot": "corner"}) == base_centre
+    assert api_meshes.placed_bbox(obj, {"pivot": "centre"}) == base_centre
+    assert api_meshes.placed_bbox(obj, {"pivot": "centre", "mesh_models": 3}) == corners   # several keep their layout
+    assert api_meshes.placed_bbox(row, {}) is None and api_meshes.placed_bbox(row, None) is None
+    assert api_meshes.placed_bbox({"bbox_min_x": None, "fbx": "x.obj"}, {"pivot": "centre"}) is None
+    item = api_meshes.mesh_extras({**obj, "facts": json.dumps({"pivot": "base-centre"}), "recipe": {}, "meta": {}})
     assert item["placed_bbox"][1] == [3.19, 1.0, 3.0] and item["bbox_min"] == [4.92, -1.0, 0.0]
-    item = browse._mesh_extras({**row, "facts": json.dumps({"pivot": "centre", "mesh_models": 2}), "recipe": {}, "meta": {}})
+    item = api_meshes.mesh_extras({**row, "facts": json.dumps({"pivot": "centre", "mesh_models": 2}), "recipe": {}, "meta": {}})
     assert item["placed_bbox"] == corners and item["bbox_max"] == [11.3, 1.0, 3.0]
 
 
@@ -2824,8 +2825,7 @@ def test_recipe_rows_take_the_measured_corners_of_their_exported_file():
         assert [row["bbox_x"], row["bbox_y"], row["bbox_z"]] == [1.0, 1.0, 1.0], [row["bbox_x"], row["bbox_y"], row["bbox_z"]]
         facts = json.loads(row["facts"] or "{}")
         assert facts.get("pivot") == "base-centre", facts
-        from asset_service import browse
-        assert browse._placed_bbox(dict(row), facts) == [[-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]]
+        assert api_meshes.placed_bbox(dict(row), facts) == [[-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]]
 
 
 def test_manifest_validator_wants_numbers():

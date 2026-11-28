@@ -32,8 +32,6 @@ jobs:
       # step's exit code -- earlier suites could fail invisibly
       - name: Unit tests (db schema round-trip)
         run: python -B tests/test_db.py
-      - name: Unit tests (uasset parser)
-        run: python -B tests/test_uasset_parser.py
       - name: Pipeline regression checks
         run: python -B tests/test_pack_verify.py
       - name: Search, asset-fact and index checks

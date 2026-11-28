@@ -21,6 +21,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_fresh_install import _min_fbx  # noqa: E402  (shared FBX fixture)
+from asset_service import (api_anim, api_audio, api_collection, api_library, api_meshes,  # noqa: E402
+                           api_textures, browse, config, pages, served_files, startup)
 from _runner import Skip  # noqa: E402
 
 
@@ -103,7 +105,6 @@ def test_search_plural_alias_and_compound_words():
     with 38 benches (the importer stemmed -es, the query did not), 'couch'
     found 1 model and 'sofa' 12, 'car' returned cardboard and carpets, and
     'chair -office' returned ONLY office chairs."""
-    from asset_service import browse
     rows = [("Bench 01", "P1"), ("Shelf A", "P1"), ("Box 02", "P1"),
             ("Cardboard Box", "P1"), ("Carpet", "P1"),
             ("Damaged Car V1", "P2"), ("Sofa 01", "P2"),
@@ -111,12 +112,12 @@ def test_search_plural_alias_and_compound_words():
             ("Trellis 01a", "P3"), ("Tree 02", "P3"),
             ("Office Chair 01a", "P3"), ("Chair 02", "P3"),
             ("Armchair 03", "P3")]
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, rows)
+        config.DB_PATH = _search_registry(tmp, rows)
         try:
             def q(text):
-                return browse.api_meshes({"q": [text], "size": ["50"]})
+                return api_meshes.search({"q": [text], "size": ["50"]})
             got = q("benches")
             assert set(_names(got)) == {"Bench 01"} and got["mode"] == "and", \
                 f"benches -> {_names(got)} ({got['mode']})"
@@ -138,38 +139,36 @@ def test_search_plural_alias_and_compound_words():
                 chairs[-1]["tier"] == 2 and chairs[0]["tier"] == 1, \
                 [(i["name"], i["tier"]) for i in chairs]
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
 
 
 def test_search_orders_by_relevance_and_spreads_packs():
     """Mesh answers were sorted by pack name: a weak match from an early
     pack came before the exact name, and one pack filled the first page."""
-    from asset_service import browse
     weak = '{"stems":["street"],"themes":[],"facets":{}}'
     rows = [("Prop Lamp A", "AAA", {"meta": weak}),
             ("Street Lamp", "ZZZ"),
             # names of EQUAL rank: without the spread, one pack fills the page
             ("Wall 01", "Alpha"), ("Wall 02", "Alpha"), ("Wall 03", "Beta")]
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, rows)
+        config.DB_PATH = _search_registry(tmp, rows)
         try:
-            got = browse.api_meshes({"q": ["street lamp"]})["items"]
+            got = api_meshes.search({"q": ["street lamp"]})["items"]
             assert [i["name"] for i in got] == ["Street Lamp", "Prop Lamp A"], \
                 f"exact name must come first: {[(i['name'], i['tier']) for i in got]}"
-            walls = browse.api_meshes({"q": ["wall"], "size": ["2"]})["items"]
+            walls = api_meshes.search({"q": ["wall"], "size": ["2"]})["items"]
             assert {i["pack"] for i in walls} == {"Alpha", "Beta"}, \
                 f"page 1 came from one pack: {[(i['name'], i['pack']) for i in walls]}"
             assert len(walls) == 2, f"size=2 returned {len(walls)} items"
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
 
 
 def test_search_items_are_short_and_recipe_comes_on_request():
     """A mesh in a search answer carried its whole material recipe (60-80%
     of the bytes; one page of 8 reached 569 KB). Lists are short now; the
     recipe is fetched for the meshes that were chosen, by a stable key."""
-    from asset_service import browse
     recipe = json.dumps({"slots": [{"slot": 0, "maps": []}], "resolved": True,
                          "primary_slot": 0,
                          "primary": {"albedo": "x/crate_alb.png"}})
@@ -177,68 +176,66 @@ def test_search_items_are_short_and_recipe_comes_on_request():
                                  "fbx": "x://Kit/SM_Crate_01.fbx"}),
             ("Lid A", "Kit", {"fbx": "x://Kit/all.blend"}),
             ("Lid B", "Kit", {"fbx": "x://Kit/all.blend"})]
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, rows)
+        config.DB_PATH = _search_registry(tmp, rows)
         try:
-            item = browse.api_meshes({"q": ["crate"]})["items"][0]
+            item = api_meshes.search({"q": ["crate"]})["items"][0]
             assert "recipe" not in item and "hero_textures" not in item, \
                 f"list item still carries the recipe: {sorted(item)}"
             assert item.get("key") and item.get("wired") is True, item
             assert len(json.dumps(item)) < 700, len(json.dumps(item))
-            full = browse.api_meshes({"q": ["crate"], "detail": ["1"]})["items"][0]
+            full = api_meshes.search({"q": ["crate"], "detail": ["1"]})["items"][0]
             assert full["recipe"]["resolved"] and \
                 full["hero_textures"] == {"albedo": "x/crate_alb.png"} and \
                 full["materials"] == ["M_Wood"] and full["fbx"], full
-            fn = getattr(browse, "api_meshes_item", None)
-            assert fn is not None, "no /api/meshes/item"
+            fn = api_meshes.item
             got = fn({"key": [item["key"], "nope/missing.fbx"]})
             assert got["items"][0]["recipe"]["resolved"] and \
                 got["missing"] == ["nope/missing.fbx"], got
             assert fn({"key": ["nope"]}).get("error") == "not found"
             # objects inside one file: distinct keys, exact object name served
-            lids = browse.api_meshes({"q": ["lid"]})["items"]
+            lids = api_meshes.search({"q": ["lid"]})["items"]
             keys = {i["key"] for i in lids}
             assert len(keys) == 2 and all("#" in k for k in keys) and \
                 all(i.get("container") for i in lids), lids
-            one = browse.api_meshes({"q": ["lid"], "size": ["1"]})
+            one = api_meshes.search({"q": ["lid"], "size": ["1"]})
             assert len(one["items"]) == 1, f"size=1 gave {len(one['items'])}"
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
 
 
 def test_search_says_what_it_ignored():
     """A mistyped or unsupported filter returned the UNFILTERED result as
     if it had applied (max_dur=3 gave the same sounds as no filter)."""
-    from asset_service import browse
     rows = [("Crate 01", "FixturePack", {"tris": 50}),
             ("Crate 02", "FixturePack", {"tris": 900}),
             ("Barrel 01", "FixturePack")]
     audio = [("Door Creak Short", "Foley", 2.0),
              ("Door Creak Long", "Foley", 9.0)]
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, rows, audio)
+        config.DB_PATH = _search_registry(tmp, rows, audio)
         try:
-            w = browse.api_meshes({"q": ["crate"], "max_dmi": ["2"]}).get("warnings")
+            w = api_meshes.search({"q": ["crate"], "max_dmi": ["2"]}).get("warnings")
             assert w and "max_dmi" in " ".join(w), f"unknown parameter not reported: {w}"
-            w = browse.api_meshes({"q": ["crate"], "max_tri": ["abc"]}).get("warnings")
+            w = api_meshes.search({"q": ["crate"], "max_tri": ["abc"]}).get("warnings")
             assert w and "max_tri" in " ".join(w), f"unreadable value not reported: {w}"
-            r = browse.api_meshes({"pack": ["NoSuchPack"]})
+            r = api_meshes.search({"pack": ["NoSuchPack"]})
             assert r["total"] == 0 and "NoSuchPack" in " ".join(r.get("warnings") or []), r
-            assert browse.api_meshes({"q": ["crate"], "pack": ["fixturepack"]})["total"] == 2, \
+            assert api_meshes.search({"q": ["crate"], "pack": ["fixturepack"]})["total"] == 2, \
                 "pack= must not depend on letter case"
-            desc = browse.api_meshes({"q": ["crate"], "sort": ["-triangles"]})["items"]
+            desc = api_meshes.search({"q": ["crate"], "sort": ["-triangles"]})["items"]
             assert [i["name"] for i in desc] == ["Crate 02", "Crate 01"], desc
-            w = browse.api_meshes({"q": ["crate"], "sort": ["bogus"]}).get("warnings")
+            w = api_meshes.search({"q": ["crate"], "sort": ["bogus"]}).get("warnings")
             assert w and "bogus" in " ".join(w), w
-            near = browse.api_meshes({"q": ["barel"]}).get("did_you_mean") or {}
+            near = api_meshes.search({"q": ["barel"]}).get("did_you_mean") or {}
             assert "barrel" in (near.get("barel") or []), f"no suggestion: {near}"
-            short = browse.api_audio_items({"q": ["door creak"], "max_dur": ["3"]})
+            short = api_audio.search({"q": ["door creak"], "max_dur": ["3"]})
             assert _names(short) == ["Door Creak Short"], \
                 f"max_dur ignored: {_names(short)}"
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
 
 
 def test_themes_match_whole_words_and_not_the_pack_name():
@@ -308,36 +305,36 @@ def test_anim_search_needs_every_word_and_reads_folders():
     """Animation search matched ANY word as a substring and sorted by
     name: 'sit down chair' returned ledge-climbing clips first, with no
     mode / exact disclosure, against the documented behaviour."""
-    from asset_service import browse, config
+    from asset_service import config
     clips = ["Animation/Moves/sit-chair-f.fbx",
              "Animation/Moves/walk-loop-f.fbx",
              "Animation/Moves/walk-hurry-m.fbx",
              "Animation/Moves/UN05/Root/char_climb_exit_down.fbx",
              "Animation/Moves/UN05/Physics/char_climb_exit_down.fbx",
              "Animation/Moves/hesitate-m.fbx"]
-    old, old_sec = browse._DB_PATH, config.SECTIONS.get("animation")
+    old, old_sec = config.DB_PATH, config.SECTIONS.get("animation")
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, [], clips=clips)
+        config.DB_PATH = _search_registry(tmp, [], clips=clips)
         config.SECTIONS["animation"] = "Animation"
         try:
-            r = browse.api_anim_clips({"q": ["female walk"]})
+            r = api_anim.search({"q": ["female walk"]})
             assert r.get("mode") == "and" and r.get("exact") == 1 and \
                 r["clips"][0]["rel"].endswith("walk-loop-f.fbx"), \
                 f"mode={r.get('mode')} exact={r.get('exact')} " \
                 f"{[c['rel'] for c in r['clips']]}"
-            r = browse.api_anim_clips({"q": ["sit down chair"]})
+            r = api_anim.search({"q": ["sit down chair"]})
             assert r.get("mode") == "or-fallback" and r.get("exact") == 0 and \
                 r["clips"][0]["rel"].endswith("sit-chair-f.fbx"), \
                 f"{r.get('mode')} {[c['rel'] for c in r['clips']]}"
-            r = browse.api_anim_clips({"q": ["sit"]})
+            r = api_anim.search({"q": ["sit"]})
             assert [c["rel"].rsplit("/", 1)[-1] for c in r["clips"]
                     if c["tier"] < 3] == ["sit-chair-f.fbx"], \
                 f"'sit' must not match 'hesitate': {[c['rel'] for c in r['clips']]}"
-            r = browse.api_anim_clips({"q": ["root climb"]})
+            r = api_anim.search({"q": ["root climb"]})
             assert r.get("exact") == 1 and "/Root/" in r["clips"][0]["rel"], \
                 f"folder words not searchable: {[c['rel'] for c in r['clips']]}"
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
             config.SECTIONS["animation"] = old_sec
 
 
@@ -355,7 +352,6 @@ def test_mcp_and_http_share_one_search():
         assert os.environ.get("PHAROS_REQUIRE_MCP") != "1", \
             f"PHAROS_REQUIRE_MCP=1 but the MCP server did not load: {exc}"
         raise Skip(f"no mcp package on this machine: {exc}")
-    from asset_service import browse
     recipe = json.dumps({"slots": [], "resolved": True, "primary_slot": None,
                          "primary": {"albedo": "x/a.png", "mask": "x/m.png"}})
     rows = [("Crate 01", "Kit", {"recipe": recipe}), ("Barrel 01", "Kit")]
@@ -372,14 +368,14 @@ def test_mcp_and_http_share_one_search():
             assert got["total"] == 1 and got["items"][0]["name"] == "Crate 01", got
             assert json.loads(srv.pharos_search_meshes(query="themes"))["total"] == 0, \
                 "the word 'themes' still matches the stored metadata keys"
-            http = browse.api_meshes  # same function, same answer
-            before = browse._DB_PATH
-            browse._DB_PATH = srv.config.DB_PATH
+            http = api_meshes.search  # same function, same answer
+            before = config.DB_PATH
+            config.DB_PATH = srv.config.DB_PATH
             try:
                 assert http({"q": ["crates"]})["items"][0]["key"] == \
                     got["items"][0]["key"]
             finally:
-                browse._DB_PATH = before
+                config.DB_PATH = before
             tool = getattr(srv, "pharos_get_meshes", None)
             assert tool is not None, "no MCP tool for the recipe of chosen meshes"
             full = json.loads(tool([got["items"][0]["key"]]))["items"][0]
@@ -397,17 +393,16 @@ def test_mcp_and_http_share_one_search():
 def test_item_answers_carry_no_copy_and_use_error_codes():
     """One-record answers repeated every field under `item` (half the
     bytes) and reported a missing record as HTTP 200."""
-    from asset_service import browse
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(
+        config.DB_PATH = _search_registry(
             tmp, [], audio=[("Beep", "UI", 1.0)])
         try:
-            rid = browse.api_audio_items({"q": ["beep"]})["items"][0]["id"]
-            one = browse.api_audio_item({"id": [str(rid)]})
+            rid = api_audio.search({"q": ["beep"]})["items"][0]["id"]
+            one = api_audio.item({"id": [str(rid)]})
             assert one.get("name") == "Beep" and "item" not in one, sorted(one)
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
     sent = []
 
     class _H:
@@ -457,8 +452,8 @@ def test_pack_list_links_the_purchase_with_its_store_images():
     """The store images of a purchase are the cheapest way to see what a
     pack looks like; the pack list did not link them."""
     import sqlite3
-    from asset_service import browse, collection_import
-    old = browse._DB_PATH
+    from asset_service import collection_import
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
         lib = Path(tmp) / "Lib" / "PackA"
         rows = [("Crate", "PackA", {"fbx": str(lib / "Exports" / "Crate.fbx")})]
@@ -471,11 +466,11 @@ def test_pack_list_links_the_purchase_with_its_store_images():
             (str(lib),))
         conn.commit()
         conn.close()
-        browse._DB_PATH = dbp
+        config.DB_PATH = dbp
         try:
-            pack = browse.api_meshes_packs()["packs"][0]
+            pack = api_meshes.packs()["packs"][0]
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
     assert [p.get("image_count") for p in pack.get("purchases") or []] == [7], pack
 
 
@@ -484,7 +479,6 @@ def _drive(path, method="GET", body=b""):
     returns (status, parsed JSON or raw bytes)."""
     import io
     from email.message import Message
-    from asset_service import browse
     h = browse.Handler.__new__(browse.Handler)
     h.rfile, h.wfile = io.BytesIO(body), io.BytesIO()
     h.path, h.command, h.request_version = path, method, "HTTP/1.1"
@@ -509,14 +503,13 @@ def _drive(path, method="GET", body=b""):
 
 
 def _with_registry(rows, fn, audio=(), clips=()):
-    from asset_service import browse
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, rows, audio, clips)
+        config.DB_PATH = _search_registry(tmp, rows, audio, clips)
         try:
-            return fn(browse)
+            return fn()
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
 
 
 def test_search_codes_connectives_and_camelcase():
@@ -534,24 +527,24 @@ def test_search_codes_connectives_and_camelcase():
             ("Door Frame 01", "P"), ("Door", "Q", {"meta": scifi}),
             ("Bldg Cafe A grp", "P"), ("Cave Rock", "P")]
 
-    def run(browse):
+    def run():
         def names(q, **kw):
             p = {"q": [q], "size": ["50"], **{k: [v] for k, v in kw.items()}}
-            return [i["name"] for i in browse.api_meshes(p)["items"]]
+            return [i["name"] for i in api_meshes.search(p)["items"]]
         assert names("street lamp lod0") == ["Street Lamp LOD0"], names("street lamp lod0")
         assert names("damaged car v2") == ["Damaged Car V2"], names("damaged car v2")
         assert names("t34") == [], names("t34")
         assert names("ac") == ["AC Unit 01a"], f"'Tire A C' is not 'ac': {names('ac')}"
         assert names("PropFuseBox") == ["Prop Fuse Box A grp"], names("PropFuseBox")
-        r = browse.api_meshes({"q": ["KB3D_XYZ_PropFuseBox_A_grp"]})
+        r = api_meshes.search({"q": ["KB3D_XYZ_PropFuseBox_A_grp"]})
         assert r["mode"] == "and" and r["items"][0]["tier"] == 1, r
         assert names("SM_Wagon") == ["Wagon"], names("SM_Wagon")
-        r = browse.api_meshes({"q": ["door with frame"]})
+        r = api_meshes.search({"q": ["door with frame"]})
         assert r["mode"] == "and" and [i["name"] for i in r["items"]] == ["Door Frame 01"], r
-        r = browse.api_meshes({"q": ["sci fi door"]})
+        r = api_meshes.search({"q": ["sci fi door"]})
         assert r["mode"] == "and" and "Door" in [i["name"] for i in r["items"]], r
         assert "Bldg Cafe A grp" not in names("caves"), "'caves' is not 'cafe'"
-        w = browse.api_meshes({"q": ["x"]}).get("warnings") or []
+        w = api_meshes.search({"q": ["x"]}).get("warnings") or []
         assert any("no usable search word" in x for x in w), w
     _with_registry(rows, run)
 
@@ -564,20 +557,20 @@ def test_part_of_needs_three_letters_left_over():
             ("Cabinet", "P"), ("Armchair", "P"), ("Wall Doorway01", "P")]
     clips = ["Animation/Moves/idle-f.fbx", "Animation/Moves/idle-m.fbx"]
 
-    def run(browse):
+    def run():
         from asset_service import config
         old_sec = config.SECTIONS.get("animation")
         config.SECTIONS["animation"] = "Animation"
         try:
             def names(q):
                 return [i["name"] for i in
-                        browse.api_meshes({"q": [q], "size": ["50"]})["items"]]
+                        api_meshes.search({"q": [q], "size": ["50"]})["items"]]
             assert names("round") == ["Round Table"], names("round")
             assert names("actor") == [], names("actor")
             assert names("cabin") == [], names("cabin")
             assert names("chair") == ["Armchair"], names("chair")
             assert names("door") == ["Wall Doorway01"], names("door")
-            r = browse.api_anim_clips({"q": ["male idle"]})
+            r = api_anim.search({"q": ["male idle"]})
             got = [c["rel"] for c in r["clips"] if c["tier"] < 3]
             assert got == ["Animation/Moves/idle-m.fbx"], got
         finally:
@@ -594,16 +587,16 @@ def test_exclusions_hyphenated_alone_and_in_the_related_tail():
     clips = ["Animation/Moves/walk-loop.fbx", "Animation/Moves/run-fast.fbx",
              "Animation/Moves/jog-slow.fbx"]
 
-    def run(browse):
+    def run():
         from asset_service import config
         old_sec = config.SECTIONS.get("animation")
         config.SECTIONS["animation"] = "Animation"
         try:
-            r = browse.api_meshes({"q": ["chair -sci-fi"]})
+            r = api_meshes.search({"q": ["chair -sci-fi"]})
             assert r["mode"] == "and" and [i["name"] for i in r["items"]] == ["Chair 01"], r
-            r = browse.api_meshes({"q": ["-office"]})
+            r = api_meshes.search({"q": ["-office"]})
             assert sorted(i["name"] for i in r["items"]) == ["Chair 01", "Chair 02", "Lamp"], r
-            r = browse.api_anim_clips({"q": ["walk -run"]})
+            r = api_anim.search({"q": ["walk -run"]})
             assert not any("run" in c["rel"] for c in r["clips"]), \
                 [c["rel"] for c in r["clips"]]
         finally:
@@ -623,9 +616,9 @@ def test_filter_values_are_honest_everywhere():
     audio = [("Siren", "Alarms", 2.0), ("Rain", "Weather", 9.0)]
     clips = ["Animation/Moves/walk.fbx"]
 
-    def run(browse):
+    def run():
         from asset_service import config
-        conn = sqlite3.connect(browse._DB_PATH)
+        conn = sqlite3.connect(config.DB_PATH)
         conn.executescript(collection_import.COLLECTION_DDL)
         conn.execute("INSERT INTO collection (name, store, availability) "
                      "VALUES ('A','FAB','local'), ('B','FAB','owned-not-downloaded')")
@@ -634,27 +627,27 @@ def test_filter_values_are_honest_everywhere():
         old_sec = config.SECTIONS.get("animation")
         config.SECTIONS["animation"] = "Animation"
         try:
-            r = browse.api_collection_items({"avail": ["owned-not-downloaded"]})
+            r = api_collection.search({"avail": ["owned-not-downloaded"]})
             assert [i["name"] for i in r["items"]] == ["B"], r
-            r = browse.api_collection_items({"avail": ["bogus"]})
+            r = api_collection.search({"avail": ["bogus"]})
             assert r["total"] == 2 and r.get("warnings"), r
-            r = browse.api_collection_items({"store": ["fab"]})
+            r = api_collection.search({"store": ["fab"]})
             assert r["total"] == 2, r
-            r = browse.api_meshes({"theme": ["Vehicle"]})
+            r = api_meshes.search({"theme": ["Vehicle"]})
             assert [i["name"] for i in r["items"]] == ["Car"], r
-            r = browse.api_meshes({"theme": ["nosuch"]})
+            r = api_meshes.search({"theme": ["nosuch"]})
             assert r["total"] == 0 and r.get("warnings"), r
-            r = browse.api_meshes({"textures": ["maybe"]})
+            r = api_meshes.search({"textures": ["maybe"]})
             assert any("textures" in w for w in r.get("warnings") or []), r
-            r = browse.api_audio_items({"cat": ["alarms"]})
+            r = api_audio.search({"cat": ["alarms"]})
             assert [i["name"] for i in r["items"]] == ["Siren"], r
-            r = browse.api_anim_clips({"packs": ["Animation/Moves"]})
+            r = api_anim.search({"packs": ["Animation/Moves"]})
             assert r["total"] == 1 and not r.get("warnings"), r
-            r = browse.api_anim_clips({"packs": ["Animation/Nope"]})
+            r = api_anim.search({"packs": ["Animation/Nope"]})
             assert r["total"] == 0 and r.get("warnings"), r
             # documented: max_dim = largest first, -max_dim = smallest first
-            desc = browse.api_meshes({"sort": ["max_dim"]})["items"]
-            asc = browse.api_meshes({"sort": ["-max_dim"]})["items"]
+            desc = api_meshes.search({"sort": ["max_dim"]})["items"]
+            asc = api_meshes.search({"sort": ["-max_dim"]})["items"]
             assert [i["name"] for i in desc] == ["Car", "Box"], desc
             assert [i["name"] for i in asc] == ["Box", "Car"], asc
         finally:
@@ -673,20 +666,20 @@ def test_full_records_have_a_budget_and_say_what_they_left_out():
     rows += [("Lid A", "Kit", {"fbx": "x://Kit/all.blend", "object_name": "Lid_A"}),
              ("Lid B", "Kit", {"fbx": "x://Kit/all.blend", "object_name": "Lid_B"})]
 
-    def run(browse):
-        keys = [i["key"] for i in browse.api_meshes(
+    def run():
+        keys = [i["key"] for i in api_meshes.search(
             {"q": ["bldg"], "size": ["60"]})["items"]]
-        r = browse.api_meshes_item({"key": keys})
+        r = api_meshes.item({"key": keys})
         got = len(r["items"]) + len(r.get("not_returned") or [])
         assert got == 60 and r.get("not_returned") and r.get("warnings"), \
             {k: (v if k != "items" else len(v)) for k, v in r.items()}
         assert len(json.dumps(r["items"])) < 100_000, len(json.dumps(r["items"]))
-        d = browse.api_meshes({"q": ["bldg"], "size": ["40"], "detail": ["1"]})
+        d = api_meshes.search({"q": ["bldg"], "size": ["40"], "detail": ["1"]})
         assert d.get("not_returned") and len(json.dumps(d["items"])) < 100_000
         lids = sorted(i["key"] for i in
-                      browse.api_meshes({"q": ["lid"]})["items"])
+                      api_meshes.search({"q": ["lid"]})["items"])
         file = lids[0].split("#")[0]
-        cut = browse.api_meshes_item({"key": [file]})
+        cut = api_meshes.item({"key": [file]})
         assert cut.get("error") == "not found" and \
             sorted(cut["candidates"][file]) == lids, cut
     _with_registry(rows, run)
@@ -701,20 +694,20 @@ def test_routes_status_codes_and_nested_pack_ids():
     rows = [("Lid A", "Kit", {"fbx": "x://Kit/all.blend", "object_name": "Lid_A"}),
             ("Lid B", "Kit", {"fbx": "x://Kit/all.blend", "object_name": "Lid_B"})]
 
-    def run(browse):
+    def run():
         assert _drive("/api/audio/item?id=999")[0] == 404
         assert _drive("/api/audio/item?id=abc")[0] == 400
         assert _drive("/api/meshes/item")[0] == 400
         from urllib.parse import quote
         key = sorted(i["key"] for i in
-                     browse.api_meshes({"q": ["lid"]})["items"])[0]
+                     api_meshes.search({"q": ["lid"]})["items"])[0]
         st, body = _drive("/api/meshes/item?key=" + key)    # '#' not encoded
         assert st == 404 and body.get("candidates"), (st, body)
         st, body = _drive("/api/meshes/item?key=" + quote(key, safe=""))
         assert st == 200 and body["items"][0]["name"] == "Lid A", (st, body)
         assert _drive("/registry")[0] == 404 and _drive("/pack")[0] == 404, "legacy pages gone"
         assert _drive("/api/packs")[0] == 404 and _drive("/api/pack_files?id=x")[0] == 404
-        assert "c.tier===3" in browse.ANIM_PAGE and "c.tier===2" not in browse.ANIM_PAGE
+        assert "c.tier===3" in pages.ANIM_PAGE and "c.tier===2" not in pages.ANIM_PAGE
     _with_registry(rows, run)
 
 
@@ -728,17 +721,17 @@ def test_search_behaviours_the_review_could_break_silently():
             ("Wood Crate", "P", {"recipe": recipe}), ("Crate", "P"),
             ("Wood Plank", "P"), ("Skel", "P", {"kind": "SkeletalMesh"})]
 
-    def run(browse):
+    def run():
         def names(q, **kw):
             p = {"q": [q], **{k: [v] for k, v in kw.items()}}
-            return [i["name"] for i in browse.api_meshes(p)["items"]]
+            return [i["name"] for i in api_meshes.search(p)["items"]]
         assert names("neonpunk") == ["Wall A"] and names("rust") == ["Wall A"]
         assert names("batteries") == ["Battery"], names("batteries")
-        r = browse.api_meshes({"q": ["wood crate"]})
+        r = api_meshes.search({"q": ["wood crate"]})
         assert r["mode"] == "and" and [i["name"] for i in r["items"]] == ["Wood Crate"], r
         assert names("skel", kind="skeletalmesh") == ["Skel"]
         wired = {i["name"]: i["wired"] for i in
-                 browse.api_meshes({"q": ["crate"]})["items"]}
+                 api_meshes.search({"q": ["crate"]})["items"]}
         assert wired == {"Wood Crate": True, "Crate": False}, wired
     _with_registry(rows, run)
 
@@ -796,7 +789,7 @@ def test_scanned_files_keep_their_folder_words():
     searchable. Sounds scanned outside the audio section got the category
     'C:\\' > 'Users'."""
     import sqlite3
-    from asset_service import browse, db, scanner
+    from asset_service import db, scanner
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         lib = tmp / "Downloads"
@@ -812,14 +805,14 @@ def test_scanned_files_keep_their_folder_words():
         db.init_db(dbp).close()
         scanner.scan_folder(lib, db_path=dbp)
         scanner.scan_folder(tmp / "MySounds", db_path=dbp)
-        old = browse._DB_PATH
-        browse._DB_PATH = dbp
+        old = config.DB_PATH
+        config.DB_PATH = dbp
         try:
-            r = browse.api_meshes({"q": ["village"]})
+            r = api_meshes.search({"q": ["village"]})
             assert [i["name"] for i in r["items"]] == ["well"], r
-            assert browse.api_meshes({"theme": ["medieval"]})["total"] == 1
+            assert api_meshes.search({"theme": ["medieval"]})["total"] == 1
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
         c = sqlite3.connect(dbp)
         cat = c.execute("SELECT cat, sub FROM audio").fetchone()
         c.close()
@@ -885,12 +878,12 @@ def test_purchases_sharing_a_folder_stay_apart():
 def test_anim_tree_and_mcp_tree_tools_run():
     """The skeleton report and three MCP tools were never executed by a
     check (a crash there passed every suite)."""
-    from asset_service import browse, config
+    from asset_service import config
     tree = None
     old_sec = config.SECTIONS.get("animation")
     config.SECTIONS["animation"] = "Animation"
     try:
-        tree = _with_registry([], lambda b: b.api_anim_tree(),
+        tree = _with_registry([], api_anim.tree,
                               clips=["Animation/Moves/walk.fbx"])
     finally:
         config.SECTIONS["animation"] = old_sec
@@ -2032,20 +2025,20 @@ def test_model_search_uses_the_owners_pack_tags():
             ("Tree", "Real", {"fbx": f"{lib}/FX_Real/Tree.fbx"}),
             ("Rock", "Toon", {"fbx": f"{lib}/FX_Toon/Exports/Rock.fbx"})]
 
-    def run(browse):
-        r = browse.api_meshes({"style": ["low-poly"]})
+    def run():
+        r = api_meshes.search({"style": ["low-poly"]})
         assert sorted(_names(r)) == ["Rock", "Tree"] and not r.get("warnings"), r
-        r = browse.api_meshes({"q": ["low poly tree"]})
+        r = api_meshes.search({"q": ["low poly tree"]})
         assert [(i["name"], i["pack"]) for i in r["items"]] == [("Tree", "Toon")], r
         assert r["items"][0]["styles"] == ["Stylized", "Low Poly"], r["items"][0]
         assert r["items"][0]["pack_tags"] == ["cartoon"], r["items"][0]
-        r = browse.api_meshes({"q": ["tree"], "style": ["Photorealistic"]})
+        r = api_meshes.search({"q": ["tree"], "style": ["Photorealistic"]})
         assert [i["pack"] for i in r["items"]] == ["Real"], r
-        assert len(browse.api_meshes({"style": ["Stylized,Low Poly"]})["items"]) == 2
-        r = browse.api_meshes({"style": ["cel shaded"]})
+        assert len(api_meshes.search({"style": ["Stylized,Low Poly"]})["items"]) == 2
+        r = api_meshes.search({"style": ["cel shaded"]})
         assert r["total"] == 0 and r.get("warnings"), r
-        assert sorted(_names(browse.api_meshes({"q": ["cartoon"]}))) == ["Rock", "Tree"]
-        packs = {p["pack"]: p for p in browse.api_meshes_packs()["packs"]}
+        assert sorted(_names(api_meshes.search({"q": ["cartoon"]}))) == ["Rock", "Tree"]
+        packs = {p["pack"]: p for p in api_meshes.packs()["packs"]}
         assert packs["Toon"].get("styles") == ["Stylized", "Low Poly"], packs
         assert "styles" not in packs["Real"] or packs["Real"]["styles"] == ["Photorealistic"]
 
@@ -2073,7 +2066,7 @@ def test_tag_page_writes_the_tag_file_not_the_registry():
     def post(path, obj):
         return _drive(path, "POST", json.dumps(obj).encode("utf-8"))
 
-    def run(browse):
+    def run():
         st, body = _drive("/api/pack_tags")
         assert st == 200, body
         got = {p["folder"]: p for p in body["packs"]}
@@ -2121,9 +2114,7 @@ def test_tag_page_writes_the_tag_file_not_the_registry():
         (lib / "Purchases").mkdir()
         (lib / "Purchases" / "orders.csv").write_text(
             "Name,Product URL,Price (USD)\nA,https://e/a,1\n", encoding="utf-8")
-        from asset_service import browse
         old_path, old_root = library_map.PATH, config.LIBRARY_ROOT
-        old_canon = list(browse.CANONICAL_ROOTS)      # bound at import
         old_cf = config._CONFIG_FILE                   # the page mirrors the map into it
         library_map.PATH = lib / "_Agent_Files" / "library_map.csv"
         config.LIBRARY_ROOT = lib
@@ -2131,12 +2122,10 @@ def test_tag_page_writes_the_tag_file_not_the_registry():
         config.save({**config._DEFAULTS, "library_root": str(lib),
                      "registry_dir": str(Path(tmp) / "reg")})
         config.reload()          # the page asks is_configured() of the loaded config
-        browse.CANONICAL_ROOTS[:] = [lib]
         try:
             _with_registry([], run)
         finally:
             library_map.PATH, config.LIBRARY_ROOT = old_path, old_root
-            browse.CANONICAL_ROOTS[:] = old_canon
             config._CONFIG_FILE = old_cf
             config.reload()
 
@@ -2197,7 +2186,7 @@ def test_setup_flow_guards_folders_and_jobs():
         assert nxt[0]["folders"] == ["UE", "UE/P"], nxt
         # a reloaded config moves every derived root, in this module and
         # the ones that register with it
-        from asset_service import library_map, browse
+        from asset_service import library_map
         old_cf = config._CONFIG_FILE
         config._CONFIG_FILE = root / "pharos_config.json"
         try:
@@ -2207,7 +2196,6 @@ def test_setup_flow_guards_folders_and_jobs():
             assert config.LIBRARY_ROOT == (root / "Lib").resolve()
             assert config.DB_PATH == str((root / "Reg").resolve() / "assets.sqlite")
             assert library_map.PATH == (root / "Lib" / "_Agent_Files" / "library_map.csv").resolve()
-            assert browse.CANONICAL_ROOTS == [config.LIBRARY_ROOT] and browse._DB_PATH == config.DB_PATH
             assert config.TEX_ROOT == config.LIBRARY_ROOT / config._DEFAULTS["sections"]["textures"]
         finally:
             config._CONFIG_FILE = old_cf
@@ -2218,7 +2206,6 @@ def test_mesh_facts_are_served_and_filter():
     """Measured facts ride on the short item (pivot, units, up axis,
     lods, skin, scale_suspect, category) and filter: pivot=, skin=,
     lod=0, units=; unmeasured rows fall out of a fact filter."""
-    from asset_service import browse
     base = {"pivot": "base-centre", "units": "cm", "up_axis": "Y", "geo_up_axis": "Z",
             "category_hint": ["Props", "Seating"]}
     rows = [("Chair A", "P", {"facts": base}),
@@ -2227,32 +2214,32 @@ def test_mesh_facts_are_served_and_filter():
             ("Hero", "P", {"facts": {**base, "skin": True, "bones": 65, "scale_suspect": True}}),
             ("SK Doctor", "P", {"kind": "SkeletalMesh"}),   # a manifest row: skinned by kind
             ("Old Chair", "P")]              # indexed before measure: no facts
-    old = browse._DB_PATH
+    old = config.DB_PATH
     with tempfile.TemporaryDirectory() as tmp:
-        browse._DB_PATH = _search_registry(tmp, rows)
+        config.DB_PATH = _search_registry(tmp, rows)
         try:
-            got = {i["name"]: i for i in browse.api_meshes({"q": ["chair"], "size": ["50"]})["items"]}
+            got = {i["name"]: i for i in api_meshes.search({"q": ["chair"], "size": ["50"]})["items"]}
             a = got["Chair A"]
             assert a["pivot"] == "base-centre" and a["units"] == "cm" and a["up_axis"] == "Z" \
                 and a["category"] == "Props/Seating" and a["lods"] == 1, a
             assert "lods" not in got["Chair A LOD1"] and got["Chair A LOD1"]["lod"] == 1
             assert "pivot" not in got["Old Chair"]
-            h = browse.api_meshes({"q": ["hero"]})["items"][0]
+            h = api_meshes.search({"q": ["hero"]})["items"][0]
             assert h["skin"] and h["bones"] == 65 and h["scale_suspect"]
-            names = lambda **kw: sorted(i["name"] for i in browse.api_meshes(   # noqa: E731
+            names = lambda **kw: sorted(i["name"] for i in api_meshes.search(   # noqa: E731
                 {k: [v] for k, v in kw.items()})["items"])
             assert names(q="chair", pivot="base-centre") == ["Chair A", "Chair A LOD1"]
             assert names(q="chair", pivot="corner") == ["Chair B"]
             # the unmeasured chair is neither in nor out: it is disclosed
-            r = browse.api_meshes({"q": ["chair"], "pivot": ["corner"]})
+            r = api_meshes.search({"q": ["chair"], "pivot": ["corner"]})
             assert r["unmeasured_excluded"] == 1, r
             assert names(q="chair", lod="0") == ["Chair A", "Chair B", "Old Chair"]
             assert names(q="chair", units="m") == ["Chair B"]
             assert names(skin="1") == ["Hero", "SK Doctor"]
-            assert browse.api_meshes({"q": ["doctor"]})["items"][0]["skin"] is True
+            assert api_meshes.search({"q": ["doctor"]})["items"][0]["skin"] is True
             assert "Hero" not in names(q="chair hero", skin="0")
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
 
 
 def test_clips_api_serves_measured_facts_and_filters():
@@ -2261,7 +2248,7 @@ def test_clips_api_serves_measured_facts_and_filters():
     root_motion / family filters, and the skeleton records from stored
     bone names (no file is opened)."""
     import sqlite3
-    from asset_service import browse, clips_import, skeleton
+    from asset_service import clips_import, skeleton
     rows = [("Walk Fwd", "Animation/Walks", "Animation/Walks/walk_fwd.fbx", 1.2, 1, ["root", "hips", "spine"]),
             ("Walk Back", "Animation/Walks", "Animation/Walks/Sub/walk_back.fbx", 0.8, 0, ["root", "hips", "spine"]),
             ("Idle Long", "Animation/Idles", "Animation/Idles/idle_long.fbx", 12.0, 0, ["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Head", "mixamorig:Neck"]),
@@ -2303,12 +2290,10 @@ def test_clips_api_serves_measured_facts_and_filters():
                      (json.dumps(["root", "hips", "spine"]),))
         conn.commit()
         conn.close()
-        old_roots = list(browse.CANONICAL_ROOTS)
-        old = browse._DB_PATH
-        browse._DB_PATH = dbp
-        browse.CANONICAL_ROOTS[:] = [Path(tmp)]
+        old, old_root = config.DB_PATH, config.LIBRARY_ROOT
+        config.DB_PATH, config.LIBRARY_ROOT = dbp, Path(tmp)
         try:
-            tree = browse.api_anim_tree()
+            tree = api_anim.tree()
             assert tree["measured"] and {f["folder"]: f["clips"] for f in tree["folders"]} == \
                 {"Animation/Idles": 2, "Animation/Walks": 2}, tree["folders"]
             walks = next(f for f in tree["folders"] if f["folder"] == "Animation/Walks")
@@ -2318,27 +2303,26 @@ def test_clips_api_serves_measured_facts_and_filters():
             assert "Animation/Actor" not in {f["folder"] for f in tree["folders"]}, "a body folder is no clip pack"
             idles = next(f for f in tree["folders"] if f["folder"] == "Animation/Idles")
             assert idles["skeletons"][0]["family"] == "mixamo" and idles["skeletons"][0]["bodies"] == []
-            got = browse.api_anim_clips({"q": ["walk"], "size": ["10"]})
+            got = api_anim.search({"q": ["walk"], "size": ["10"]})
             assert got["total"] == 2 and all("duration_s" in c for c in got["clips"])
             fwd = next(c for c in got["clips"] if c["title"] == "walk fwd")
             assert fwd["duration_s"] == 1.2 and fwd["fps"] == 30.0 and fwd["frames"] == 36 \
                 and fwd["root_motion"] is True and fwd["bones"] == 3, fwd
             assert got["bodies"]["pack::Animation/Walks"][0]["bodies"] == ["Animation/Actor/dummy.fbx", "Chars/body.fbx"]
-            titles = lambda **kw: sorted(c["title"] for c in browse.api_anim_clips(   # noqa: E731
+            titles = lambda **kw: sorted(c["title"] for c in api_anim.search(   # noqa: E731
                 {k: [v] for k, v in kw.items()})["clips"])
             assert titles(min_dur="1", max_dur="5") == ["walk fwd"]
-            r = browse.api_anim_clips({"max_dur": ["1"]})
+            r = api_anim.search({"max_dur": ["1"]})
             assert sorted(c["title"] for c in r["clips"]) == ["walk back"] and r["unmeasured_excluded"] == 1
             assert titles(root_motion="1") == ["walk fwd"]
             assert titles(root_motion="0") == ["idle long", "walk back"]
             assert titles(family="mixamo") == ["idle long"]
             assert titles(packs="Animation/Idles") == ["hop", "idle long"]
             assert "Old/Stale" not in {f["folder"] for f in tree["folders"]}
-            assert browse.api_clips({"pack": ["pack::Animation/Walks"]})["files"] == \
+            assert api_anim.pack_files({"pack": ["pack::Animation/Walks"]})["files"] == \
                 ["Animation/Walks/Sub/walk_back.fbx", "Animation/Walks/walk_fwd.fbx"]
         finally:
-            browse._DB_PATH = old
-            browse.CANONICAL_ROOTS[:] = old_roots
+            config.DB_PATH, config.LIBRARY_ROOT = old, old_root
 
 
 def test_pictures_are_served_and_named():
@@ -2347,7 +2331,7 @@ def test_pictures_are_served_and_named():
     the rendering command before); folder= narrows a mesh search to a
     map folder."""
     import sqlite3
-    from asset_service import browse, config, folders_import, library_map, sheets
+    from asset_service import config, folders_import, library_map, sheets
     rows = [("Crate", "Props", {"fbx": "x://Props/Crates/crate.fbx"}),
             ("Lamp", "Props", {"fbx": "x://Props/Lamps/lamp.fbx"}),
             ("Tree", "Env", {"fbx": "x://Env/tree.fbx"})]
@@ -2357,37 +2341,37 @@ def test_pictures_are_served_and_named():
             (lib / rel).mkdir(parents=True)
         for r in rows:
             r[2]["fbx"] = str(lib / r[2]["fbx"][4:])
-        old_prev, old_roots, old_map = config.PREVIEW_DIR, list(browse.CANONICAL_ROOTS), library_map.PATH
+        old_prev, old_root, old_map = config.PREVIEW_DIR, config.LIBRARY_ROOT, library_map.PATH
         config.PREVIEW_DIR = Path(tmp) / "previews"
-        browse.CANONICAL_ROOTS[:] = [lib]
+        config.LIBRARY_ROOT = lib
         library_map.PATH = lib / "_Agent_Files" / "library_map.csv"
         library_map.sync([("Props", "Props"), ("Env", "Env")])
         library_map.update("Props", kind="3d-assets")
         library_map.update("Env", kind="3d-assets")
 
-        def run(browse):
-            folders_import.build(browse._DB_PATH, lib)
+        def run():
+            folders_import.build(config.DB_PATH, lib)
             key = "Props/Crates/crate.fbx"
-            assert "render" not in browse.api_meshes({"q": ["crate"]})["items"][0]
+            assert "render" not in api_meshes.search({"q": ["crate"]})["items"][0]
             assert _drive("/render/" + sheets.tile_hash(key) + ".png")[0] == 404
             sheets.write_png(sheets.tile_path(key), 2, 2, [b"\x10\x20\x30" * 2] * 2)
-            item = browse.api_meshes({"q": ["crate"]})["items"][0]
+            item = api_meshes.search({"q": ["crate"]})["items"][0]
             assert item["render"] == "/render/" + sheets.tile_hash(key) + ".png", item
             st, body = _drive(item["render"])
             assert st == 200 and body[:8] == b"\x89PNG\r\n\x1a\n", st
             assert _drive("/render/../x.png")[0] in (400, 404) and _drive("/sheet/nope.png")[0] == 404
-            got = {f["folder"]: f for f in browse.api_folders({})["folders"]}
+            got = {f["folder"]: f for f in api_library.folders({})["folders"]}
             assert got["Props"]["sheet"] is None
             sheets.compose([key], sheets.sheet_path("Props"), columns=1, tile=2)
             sheets.save_index({"Props": {"keys": [key]}})
-            got = {f["folder"]: f for f in browse.api_folders({})["folders"]}
+            got = {f["folder"]: f for f in api_library.folders({})["folders"]}
             url = f"/sheet/{sheets.slug('Props')}.png"
             assert got["Props"]["sheet"] == url and "sheet_keys" not in got["Props"], got["Props"]
             assert _drive(url)[0] == 200
-            one = browse.api_folders({"folder": ["props"]})["folder"]
+            one = api_library.folders({"folder": ["props"]})["folder"]
             assert one["sheet"] == url and one["sheet_keys"] == [key]
-            assert browse.api_folders({"folder": ["env"]})["folder"]["sheet_keys"] == []
-            names = lambda **kw: sorted(i["name"] for i in browse.api_meshes(   # noqa: E731
+            assert api_library.folders({"folder": ["env"]})["folder"]["sheet_keys"] == []
+            names = lambda **kw: sorted(i["name"] for i in api_meshes.search(   # noqa: E731
                 {k: [v] for k, v in kw.items()})["items"])
             assert names(folder="Props") == ["Crate", "Lamp"] and names(folder="Props/Lamps") == ["Lamp"]
             assert names(folder="Env") == ["Tree"] and names(folder="Nope") == []
@@ -2395,8 +2379,7 @@ def test_pictures_are_served_and_named():
         try:
             _with_registry(rows, run)
         finally:
-            config.PREVIEW_DIR, library_map.PATH = old_prev, old_map
-            browse.CANONICAL_ROOTS[:] = old_roots
+            config.PREVIEW_DIR, library_map.PATH, config.LIBRARY_ROOT = old_prev, old_map, old_root
 
 
 def test_short_items_repeat_nothing_and_name_owned_purchases():
@@ -2411,8 +2394,8 @@ def test_short_items_repeat_nothing_and_name_owned_purchases():
     rows = [("Bench", "Park", {"fbx": f"{lib}/Park/Bench.fbx", "dim": 2}),
             ("Crate", "Elsewhere", {"fbx": "E:/Elsewhere/Crate.fbx"})]
 
-    def run(browse):
-        conn = sqlite3.connect(browse._DB_PATH)
+    def run():
+        conn = sqlite3.connect(config.DB_PATH)
         conn.executescript(collection_import.COLLECTION_DDL)
         for name, avail, tags in (
                 ("Medieval Market Benches", "owned-not-downloaded", '["bench"]'),
@@ -2426,7 +2409,7 @@ def test_short_items_repeat_nothing_and_name_owned_purchases():
                 (name, avail, tags, "Tool" if "Tool" in name else "3D Model"))
         conn.commit()
         conn.close()
-        r = browse.api_meshes({"q": ["bench"]})
+        r = api_meshes.search({"q": ["bench"]})
         item = r["items"][0]
         for gone in ("fbx", "max_dim_m", "height_m", "id", "on_disk"):
             assert gone not in item, (gone, item)
@@ -2437,23 +2420,23 @@ def test_short_items_repeat_nothing_and_name_owned_purchases():
             "Medieval Market Benches"], own
         assert own["total"] == 1 and "avail=notdown" in own["more"], own
         assert own["items"][0]["url"] and own["items"][0]["image_count"] == 4, own
-        assert "owned_not_downloaded" not in browse.api_meshes(
+        assert "owned_not_downloaded" not in api_meshes.search(
             {"q": ["bench"], "page": ["2"]}), "repeated on every page"
         # checked, none -- not silence
-        assert browse.api_meshes({"q": ["lamp"]})["owned_not_downloaded"] == {"total": 0}
+        assert api_meshes.search({"q": ["lamp"]})["owned_not_downloaded"] == {"total": 0}
         # the search's style applies to the purchases too
-        assert browse.api_meshes({"q": ["bench"], "style": ["Stylized"]})[
+        assert api_meshes.search({"q": ["bench"], "style": ["Stylized"]})[
             "owned_not_downloaded"] == {"total": 0}
-        assert "owned_not_downloaded" not in browse.api_meshes(
+        assert "owned_not_downloaded" not in api_meshes.search(
             {"q": ["bench"], "pack": ["Park"]}), "one pack asked for"
         # a model theme is no purchase word: it must not empty the list
-        assert browse.api_meshes({"q": ["bench"], "theme": ["prop"]})[
+        assert api_meshes.search({"q": ["bench"], "theme": ["prop"]})[
             "owned_not_downloaded"]["total"] == 1
-        full = browse.api_meshes_item({"key": [item["key"]]})["items"][0]
+        full = api_meshes.item({"key": [item["key"]]})["items"][0]
         assert full["fbx"] == f"{lib}/Park/Bench.fbx" and full["id"], full
         assert "fbx_path" not in full and "max_dim" not in full, full
         # a file outside the library: root + key would be wrong
-        out = browse.api_meshes({"q": ["crate"]})["items"][0]
+        out = api_meshes.search({"q": ["crate"]})["items"][0]
         assert out["fbx"] == "E:/Elsewhere/Crate.fbx" == out["key"], out
 
     _with_registry(rows, run)
@@ -2466,12 +2449,12 @@ def test_filters_that_remove_every_exact_match_say_so():
     rows = [("Medieval Chair", "Old", {"dim": 1.4}),
             ("Office Chair", "Modern", {"dim": 0.9})]
 
-    def run(browse):
-        r = browse.api_meshes({"q": ["medieval chair"], "max_h": ["1"]})
+    def run():
+        r = api_meshes.search({"q": ["medieval chair"], "max_h": ["1"]})
         assert r["mode"] == "or-fallback", r
         w = " ".join(r.get("warnings") or [])
         assert "1 model(s) match every query word" in w and "max_h=1" in w, r
-        assert "warnings" not in browse.api_meshes({"q": ["medieval chair"]})
+        assert "warnings" not in api_meshes.search({"q": ["medieval chair"]})
     _with_registry(rows, run)
 
 
@@ -2486,22 +2469,22 @@ def test_sorts_keep_relevance_and_put_copies_last():
             ("Cart Impostor", "P", {"tris": 8}),
             ("Log", "P", {"tris": 10, "meta": ctx_cart})]
 
-    def run(browse):
-        r = browse.api_meshes({"q": ["cart"], "sort": ["triangles"]})
+    def run():
+        r = api_meshes.search({"q": ["cart"], "sort": ["triangles"]})
         assert _names(r)[0] == "Cart" and _names(r)[-1] == "Log", _names(r)
         by = {i["name"]: i for i in r["items"]}
         assert by["Cart LOD1"]["lod"] == 1 and by["UCX Cart"]["collider"]
         assert by["Cart Impostor"]["card"] and "lod" not in by["Cart"], by
         # a real billboard prop is no card, a pack's only copy no lower LOD,
         # and 'Col' inside a camelCase word no collider
-        other = {i["name"]: i for i in browse.api_meshes(
+        other = {i["name"]: i for i in api_meshes.search(
             {"q": ["billboard stall papercol"], "size": ["50"]})["items"]}
         assert set(other) == {"Billboard Large", "Stall LOD1", "PaperCol A"}, other
         assert not any(k in i for i in other.values()
                        for k in ("card", "lod", "collider")), other
         # a flat 2-triangle quad is flagged, but it may be a real floor:
         # it is not ranked behind the heavier floors
-        floors = browse.api_meshes({"q": ["floor"], "sort": ["triangles"]})
+        floors = api_meshes.search({"q": ["floor"], "sort": ["triangles"]})
         assert _names(floors) == ["Floor Quad", "Floor Heavy"], _names(floors)
         assert floors["items"][0]["card"] is True, floors["items"][0]
     _with_registry(rows + [("Billboard Large", "Q", {"tris": 4000}),
@@ -2519,8 +2502,8 @@ def test_excluding_one_lod_keeps_the_others():
     rows = [("Crate01 LOD0", "W", {"tags": tags}),
             ("Crate01 LOD1", "W", {"tags": tags})]
 
-    def run(browse):
-        assert _names(browse.api_meshes({"q": ["crate -lod1"]})) == [
+    def run():
+        assert _names(api_meshes.search({"q": ["crate -lod1"]})) == [
             "Crate01 LOD0"]
     _with_registry(rows, run)
 
@@ -2530,10 +2513,10 @@ def test_unmeasured_count_is_about_the_matches():
     so a filtered 'bench' search reported hidden rows that were lamps."""
     rows = [("Bench", "P", {"dim": 1}), ("Lamp", "P", {"dim": 0})]
 
-    def run(browse):
-        r = browse.api_meshes({"q": ["bench"], "max_dim": ["2"]})
+    def run():
+        r = api_meshes.search({"q": ["bench"], "max_dim": ["2"]})
         assert r["unmeasured_excluded"] == 0 and _names(r) == ["Bench"], r
-        r = browse.api_meshes({"q": ["lamp"], "max_dim": ["2"]})
+        r = api_meshes.search({"q": ["lamp"], "max_dim": ["2"]})
         assert r["unmeasured_excluded"] == 1, r
     _with_registry(rows, run)
 
@@ -2546,12 +2529,12 @@ def test_scene_words_reach_their_names():
     rows = [("Market Tent", "P"), ("Old Paving", "P"), ("Candle Stand", "P"),
             ("Market Stall", "P"), ("Kettle Setting Down", "P")]
 
-    def run(browse):
-        assert _names(browse.api_meshes({"q": ["stall"]})) == [
+    def run():
+        assert _names(api_meshes.search({"q": ["stall"]})) == [
             "Market Stall", "Market Tent"]
-        assert _names(browse.api_meshes({"q": ["cobblestone"]})) == [
+        assert _names(api_meshes.search({"q": ["cobblestone"]})) == [
             "Old Paving"]
-        assert _names(browse.api_meshes({"q": ["tent"]})) == ["Market Tent"]
+        assert _names(api_meshes.search({"q": ["tent"]})) == ["Market Tent"]
     _with_registry(rows, run)
     assert not tm.synonyms("tent") & {"stall", "kiosk", "booth"}
 
@@ -2590,25 +2573,24 @@ def test_sound_texture_and_clip_answers_name_their_files():
     writing a scene file took extra calls and path guesses. Each answer
     now gives the folder its paths start from, texture items their folder
     and clip answers the bodies each folder's clips play on."""
-    from asset_service import browse
-    r = _with_registry([], lambda b: b.api_audio_items({}),
+    r = _with_registry([], lambda: api_audio.search({}),
                        audio=[("rain", "Weather", 10)])
-    assert r["root"] == browse.AUDIO_ROOT.as_posix() and r["items"][0]["rel"], r
-    r = _with_registry([], lambda b: b.api_anim_clips({}),
+    assert r["root"] == config.AUDIO_ROOT.as_posix() and r["items"][0]["rel"], r
+    r = _with_registry([], lambda: api_anim.search({}),
                        clips=["Animation/Moves/walk.fbx"])
-    assert r["root"] == browse.CANONICAL_ROOTS[0].as_posix(), r
+    assert r["root"] == config.LIBRARY_ROOT.as_posix(), r
     assert isinstance(r.get("bodies"), dict), r
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "Textures_Materials"
         _tf_library(root)
         dbp = Path(tmp) / "reg.sqlite"
         _tf_import(dbp, root)
-        old = browse._DB_PATH
-        browse._DB_PATH = str(dbp)
+        old = config.DB_PATH
+        config.DB_PATH = str(dbp)
         try:
-            t = browse.api_textures_items({})
+            t = api_textures.search({})
         finally:
-            browse._DB_PATH = old
+            config.DB_PATH = old
     item = t["items"][0]
     assert t["root"] and item.get("folder"), (t["root"], item)
     assert (t["root"] + "/" + item["folder"]).replace("\\", "/").lower() \
@@ -2785,7 +2767,7 @@ def test_viewer_sources_for_obj_and_gltf():
     Models page links the formats."""
     import pathlib
     from urllib.parse import quote
-    from asset_service import browse, library_map
+    from asset_service import library_map
     with tempfile.TemporaryDirectory() as tmp:
         lib = Path(tmp) / "Lib"
         for d in ("Props/Models", "Props/tex", "Props/textures/ENV", "Env",
@@ -2808,12 +2790,12 @@ def test_viewer_sources_for_obj_and_gltf():
             (lib / rel).write_bytes(data)
         (Path(tmp) / "other.obj").write_bytes(b"v 0 0 0\n")        # outside the library
         (Path(tmp) / "other.png").write_bytes(b"\x89PNG")
-        old, old_map = list(browse.CANONICAL_ROOTS), library_map.PATH
-        browse.CANONICAL_ROOTS[:] = [lib]
+        old, old_map = config.LIBRARY_ROOT, library_map.PATH
+        config.LIBRARY_ROOT = lib
         library_map.PATH = lib / "_Agent_Files" / "library_map.csv"
         library_map.sync([("Props", "Props"), ("Env", "Env"),
                           ("Kits/Trash/part1", "part1"), ("Kits/Trash/part3", "part3")])
-        browse._RES_INDEX.clear()
+        served_files.RES_INDEX.clear()
         resolved = []
         real_resolve = pathlib.Path.resolve
 
@@ -2871,15 +2853,15 @@ def test_viewer_sources_for_obj_and_gltf():
             outside = Path(tmp) / "TexOut"
             outside.mkdir()
             (outside / "t.png").write_bytes(b"\x89PNGout")
-            old_tex = browse.TEXTURES_ROOT
-            browse.TEXTURES_ROOT = outside
+            old_tex = config.TEX_ROOT
+            config.TEX_ROOT = outside
             try:
                 st, body = _drive("/timg?path=" + quote((outside / "t.png").as_posix()))
                 assert st == 200 and body == b"\x89PNGout", st
                 assert _drive("/timg?path=" + quote((Path(tmp) / "other.png").as_posix()))[0] == 404
                 assert _drive("/timg?path=" + quote((outside / "../other.png").as_posix()))[0] == 404
             finally:
-                browse.TEXTURES_ROOT = old_tex
+                config.TEX_ROOT = old_tex
             # a texture the file names by a path that is not there: found by
             # its name under the model's map folder, not in another folder
             st, body = _drive("/res/Props/Models/D:/author/kit/Bricks.jpg")
@@ -2901,7 +2883,7 @@ def test_viewer_sources_for_obj_and_gltf():
                 "among equals the first by folder names (tex before tex2), whatever the separator"
             # the same answer whatever order the file system lists folders
             # in (Linux lists them in none: CI was red there for this line)
-            browse._RES_INDEX.clear()
+            served_files.RES_INDEX.clear()
             real_walk = os.walk
 
             def backwards(top, *a, **k):
@@ -2916,7 +2898,7 @@ def test_viewer_sources_for_obj_and_gltf():
                     "the tie-break depends on the folder listing order"
             finally:
                 os.walk = real_walk
-                browse._RES_INDEX.clear()
+                served_files.RES_INDEX.clear()
             # the page, the vendored loaders, the links
             st, page = _drive("/viewer?file=Props/Models/crate.obj")
             assert st == 200 and b"loaders/OBJLoader.js" in page and b"loaders/GLTFLoader.js" in page
@@ -2926,9 +2908,9 @@ def test_viewer_sources_for_obj_and_gltf():
             assert b"fbx|obj|glb|gltf" in _drive("/models")[1]
         finally:
             pathlib.Path.resolve = real_resolve
-            browse.CANONICAL_ROOTS[:] = old
+            config.LIBRARY_ROOT = old
             library_map.PATH = old_map
-            browse._RES_INDEX.clear()
+            served_files.RES_INDEX.clear()
 
 
 def test_server_rescans_a_folder_that_changed():
@@ -2942,7 +2924,7 @@ def test_server_rescans_a_folder_that_changed():
     twice."""
     import sqlite3
     import sys as _sys
-    from asset_service import browse, db
+    from asset_service import db
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         lib = Path(tmp) / "Lib"
         (lib / "Props" / "PackA" / "Deep" / "Deeper" / "Deepest" / "Last").mkdir(parents=True)
@@ -2953,31 +2935,31 @@ def test_server_rescans_a_folder_that_changed():
         ok = [_sys.executable, "-c", f"open(r'{log}', 'a').write('scan\\n'); print('scanned')"]
         bad = [_sys.executable, "-c", "raise SystemExit(3)"]
         jobs = [("models:Props", lib / "Props", ok)]
-        old = browse._scan_jobs
-        browse._scan_jobs = lambda db_path: jobs
+        old = startup.scan_jobs
+        startup.scan_jobs = lambda db_path: jobs
         try:
             runs = lambda: log.read_text().count("scan") if log.is_file() else 0
             import time as _t
             # the registry knows nothing of Props: scanned, not adopted
-            assert browse._rescan_changed(str(reg)) == 1 and runs() == 1
-            assert browse._rescan_changed(str(reg)) == 0 and runs() == 1     # unchanged
+            assert startup.rescan_changed(str(reg)) == 1 and runs() == 1
+            assert startup.rescan_changed(str(reg)) == 0 and runs() == 1     # unchanged
             _t.sleep(0.05)
             (lib / "Props" / "PackB").mkdir()                                 # a new pack
             (lib / "Props" / "PackB" / "b.fbx").write_bytes(b"y")
-            assert browse._rescan_changed(str(reg)) == 1 and runs() == 2
-            assert browse._rescan_changed(str(reg)) == 0 and runs() == 2     # remembered
+            assert startup.rescan_changed(str(reg)) == 1 and runs() == 2
+            assert startup.rescan_changed(str(reg)) == 0 and runs() == 2     # remembered
             _t.sleep(0.05)
             (lib / "Props" / "PackA" / "Deep" / "Deeper" / "Deepest" / "Last" / "z.fbx").write_bytes(b"z")
             jobs[0] = ("models:Props", lib / "Props", bad)
-            assert browse._rescan_changed(str(reg)) == 0                      # failed: not remembered
+            assert startup.rescan_changed(str(reg)) == 0                      # failed: not remembered
             jobs[0] = ("models:Props", lib / "Props", ok)
-            assert browse._rescan_changed(str(reg)) == 1 and runs() == 3     # six levels down, tried again
-            assert browse._rescan_changed(str(reg), force=True) == 1 and runs() == 4
+            assert startup.rescan_changed(str(reg)) == 1 and runs() == 3     # six levels down, tried again
+            assert startup.rescan_changed(str(reg), force=True) == 1 and runs() == 4
             # ingest signed the folder itself: the server does not scan it again
             _t.sleep(0.05)
             (lib / "Props" / "PackB" / "c.fbx").write_bytes(b"c")
             db.remember_scan(reg, "models:Props", db.folder_signature(lib / "Props"))
-            assert browse._rescan_changed(str(reg)) == 0 and runs() == 4
+            assert startup.rescan_changed(str(reg)) == 0 and runs() == 4
             # a registry with rows from the folder but no signature: adopted
             reg2 = Path(tmp) / "reg2.sqlite"
             db.init_db(reg2).close()
@@ -2988,12 +2970,12 @@ def test_server_rescans_a_folder_that_changed():
                       ("a", "Props", "scan", "StaticMesh", str(lib / "Props" / "PackA" / "a.fbx")))
             c.commit()
             c.close()
-            assert browse._rescan_changed(str(reg2)) == 0 and runs() == 4
+            assert startup.rescan_changed(str(reg2)) == 0 and runs() == 4
             c = sqlite3.connect(reg2)
             assert db.get_meta(c, "scan_sig:models:Props"), "adopted: signed without a scan"
             c.close()
         finally:
-            browse._scan_jobs = old
+            startup.scan_jobs = old
 
 
 if __name__ == "__main__":

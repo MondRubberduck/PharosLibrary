@@ -20,7 +20,7 @@ Tools exposed:
     pharos_search_animations()    — animation clips
     pharos_search_collection()    — owned purchases (local + not-downloaded)
 
-Every search tool calls the SAME function as the HTTP API (browse.api_*):
+Every search tool calls the SAME function as the HTTP API (the api_* modules):
 one search implementation, one answer. This server used to carry its own
 matcher (raw substring over the stored JSON), which disagreed with HTTP
 on most queries -- 'crates' found 0 here and 63 there, and the word
@@ -38,7 +38,8 @@ from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # .../service
-from asset_service import browse, config, db  # noqa: E402
+from asset_service import (api_anim, api_audio, api_collection, api_library, api_meshes,  # noqa: E402
+                           api_textures, config, db)
 
 from mcp.server.fastmcp import FastMCP
 
@@ -79,12 +80,7 @@ def _api(fn, **params) -> dict:
             continue
         query[k] = ([str(x) for x in v] if isinstance(v, (list, tuple))
                     else ["1" if v is True else str(v)])
-    old = browse._DB_PATH
-    browse._DB_PATH = str(config.DB_PATH)
-    try:
-        return fn(query) if fn.__code__.co_argcount else fn()
-    finally:
-        browse._DB_PATH = old
+    return fn(query) if fn.__code__.co_argcount else fn()
 
 
 def _page(limit: int) -> int:
@@ -149,12 +145,12 @@ def pharos_tree(section: str, folder: Optional[str] = None) -> str:
         folder: with 'folders': one node, with its `facts` and the
                 `sheet_keys` behind its contact sheet's tiles
     """
-    fn = {"meshes": browse.api_meshes_themes,
-          "textures": browse.api_textures_tree,
-          "audio": browse.api_audio_tree,
-          "animations": browse.api_anim_tree,
-          "collection": browse.api_collection_tree,
-          "folders": lambda: browse.api_folders({"folder": [folder]} if folder else {})}.get(
+    fn = {"meshes": api_meshes.themes,
+          "textures": api_textures.tree,
+          "audio": api_audio.tree,
+          "animations": api_anim.tree,
+          "collection": api_collection.tree,
+          "folders": lambda: api_library.folders({"folder": [folder]} if folder else {})}.get(
               (section or "").strip().lower())
     if fn is None:
         return json.dumps({"error": "unknown section", "sections": [
@@ -167,7 +163,7 @@ def pharos_list_packs() -> str:
     """List exact mesh pack names with counts, material-wiring health and,
     where the library has one, the linked purchase record (its store
     images show what the pack looks like). Use the names with pack=."""
-    return json.dumps(_api(browse.api_meshes_packs), ensure_ascii=False)
+    return json.dumps(_api(api_meshes.packs), ensure_ascii=False)
 
 
 @mcp.tool()
@@ -229,7 +225,7 @@ def pharos_search_meshes(
     the meshes you pick with pharos_get_meshes(keys).
     """
     return json.dumps(_api(
-        browse.api_meshes, q=query, pack=pack, theme=theme, style=style,
+        api_meshes.search, q=query, pack=pack, theme=theme, style=style,
         kind=kind,
         min_dim=min_dim, max_dim=max_dim, min_h=min_height,
         max_h=max_height, max_tri=max_triangles, textures=with_textures,
@@ -248,7 +244,7 @@ def pharos_get_meshes(keys: list[str]) -> str:
     Args:
         keys: the `key` values from pharos_search_meshes results
     """
-    return json.dumps(_api(browse.api_meshes_item, key=list(keys or [])),
+    return json.dumps(_api(api_meshes.item, key=list(keys or [])),
                       ensure_ascii=False)
 
 
@@ -277,7 +273,7 @@ def pharos_search_textures(
     File paths per role: pharos_get_texture(id).
     """
     return json.dumps(_api(
-        browse.api_textures_items, q=query, group=group, sub=sub,
+        api_textures.search, q=query, group=group, sub=sub,
         res=resolution, min_px=min_px, has=has, size=_page(limit),
         page=page), ensure_ascii=False)
 
@@ -286,7 +282,7 @@ def pharos_search_textures(
 def pharos_get_texture(id: int) -> str:
     """One texture set in full: every file path, the map role of each
     file (`maps`), measured pixel size, folder."""
-    return json.dumps(_api(browse.api_textures_item, id=id),
+    return json.dumps(_api(api_textures.item, id=id),
                       ensure_ascii=False)
 
 
@@ -310,7 +306,7 @@ def pharos_search_audio(
 
     Items: id, name, cat, sub, dur (seconds), path (absolute), tier.
     """
-    out = _api(browse.api_audio_items, q=query, cat=category, sub=sub,
+    out = _api(api_audio.search, q=query, cat=category, sub=sub,
                min_dur=min_duration, max_dur=max_duration,
                size=_page(limit), page=page)
     for i in out.get("items") or []:
@@ -338,7 +334,7 @@ def pharos_search_animations(
     Filters: min_duration / max_duration (seconds), root_motion, family.
     Clips of a related motion follow the matches as tier 3.
     """
-    out = _api(browse.api_anim_clips, q=query, size=_page(limit), page=page,
+    out = _api(api_anim.search, q=query, size=_page(limit), page=page,
                min_dur=min_duration, max_dur=max_duration,
                root_motion=(None if root_motion is None else int(bool(root_motion))),
                family=family)
@@ -365,7 +361,7 @@ def pharos_search_collection(
         limit: results per page (1-100); page: 1-based
     """
     return json.dumps(_api(
-        browse.api_collection_items, q=query, store=store,
+        api_collection.search, q=query, store=store,
         avail=availability, size=_page(limit), page=page),
         ensure_ascii=False)
 
