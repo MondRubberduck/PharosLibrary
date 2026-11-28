@@ -6,7 +6,7 @@
 #   batch_packs.sh [--assets-root DIR] [--max-packs N] [--start-after PACK]
 #                  [--only PACK ...] [--force] [--dry-run]
 #
-#   --max-packs N     stop after N packs were attempted successfully
+#   --max-packs N     stop after N packs were attempted
 #   --start-after P   resume: skip everything up to and including pack P
 #   --only P          run just this pack (repeatable)
 #   --force           re-run packs that already have a manifest
@@ -115,7 +115,7 @@ while IFS=$'\t' read -r ASSETS PACK GROOT; do
 
   if [[ $RC -eq 0 ]]; then
     TOTAL_OK=$((TOTAL_OK+1))
-    echo ">>> [$PACK] OK  (mkdir $E s) exit=0"
+    echo ">>> [$PACK] OK  ($E s) exit=0"
   else
     TOTAL_FAIL=$((TOTAL_FAIL+1))
     FAILED_PACKS+=("$PACK(rc=$RC)")

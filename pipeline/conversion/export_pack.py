@@ -42,23 +42,15 @@ import traceback
 
 import unreal
 
+# Unreal runs a script without its folder on sys.path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ue_common import field as _field, is_excluded, load_job, tex_obj_path  # noqa: E402
+
 # --------------------------------------------------------------------------- #
 # job loading
 # --------------------------------------------------------------------------- #
 
-def _load_job():
-    raw = os.environ.get("AMCONV_JOB", "")
-    if not raw:
-        # fall back to "script.py -- /path/to/job.json" style invocation
-        argv = [a for a in sys.argv if a.lower().endswith(".json")]
-        if argv:
-            with open(argv[-1], "r", encoding="utf-8") as fh:
-                return json.load(fh)
-        raise RuntimeError("no job given: set AMCONV_JOB to a JSON file path")
-    return json.loads(raw)
-
-
-JOB = _load_job()
+JOB = load_job()
 LOG = []
 
 DEFAULT_EXCLUDE = ["EpicContent"]
@@ -91,8 +83,8 @@ def _skip_spec(raw):
     return [str(s).strip() for s in raw if str(s).strip()]
 
 
-SKIP_NAMES = _skip_spec(JOB.get("skip_meshes") or JOB.get("skip_mesh"))
-SKIP_PATTERNS = _skip_spec(JOB.get("skip_patterns") or JOB.get("skip_pattern"))
+SKIP_NAMES = _skip_spec(JOB.get("skip_meshes"))
+SKIP_PATTERNS = _skip_spec(JOB.get("skip_patterns"))
 
 
 def mesh_is_skipped(package_path, name):
@@ -346,17 +338,6 @@ def fwd(p):
 EXCLUDE = [str(s).lower() for s in (JOB.get("exclude_dirs") or DEFAULT_EXCLUDE)]
 
 
-def is_excluded(package_path):
-    """True when a path segment equals an excluded folder name (case-insensitive)."""
-    if not EXCLUDE:
-        return False
-    segs = [s.lower() for s in package_path.split("/") if s]
-    for e in EXCLUDE:
-        if e in segs:
-            return True
-    return False
-
-
 # --------------------------------------------------------------------------- #
 # struct field access (unreal structs vary in attribute exposure)
 # --------------------------------------------------------------------------- #
@@ -366,23 +347,6 @@ def _num(v):
         return float(v)
     except Exception:
         return None
-
-
-def _field(obj, *names):
-    for n in names:
-        try:
-            v = getattr(obj, n)
-            if v is not None:
-                return v
-        except Exception:
-            pass
-        try:
-            v = obj.get_editor_property(n)
-            if v is not None:
-                return v
-        except Exception:
-            pass
-    return None
 
 
 def _vec3(v):
@@ -473,18 +437,6 @@ def skeletal_mesh_metrics(mesh):
 # material -> texture resolution
 # --------------------------------------------------------------------------- #
 
-def tex_obj_path(tex):
-    """'/Game/A/B.T' -> '/Game/A/B' ('' when None)."""
-    if tex is None:
-        return None
-    try:
-        pn = tex.get_path_name()
-    except Exception:
-        return None
-    if not pn:
-        return None
-    return pn.split(".")[0] if "." in pn.rsplit("/", 1)[-1] else pn
-
 
 def _collect_instance_params(inst, out):
     """TextureParameterValues off a MaterialInstance (param name + texture)."""
@@ -531,7 +483,7 @@ def _collect_material_params(mat, out):
         log_warn("get_used_textures(%s) failed: %s" % (mat.get_name(), exc))
 
 
-def resolve_material_link(mi, slot, slot_name):
+def resolve_material_link(mi, slot):
     """Walk MIC -> parent chain, collect param-named textures, dedupe.
 
     Returns a manifest `materials[]` record.  `base` is the root Material's name.
@@ -743,7 +695,7 @@ def main():
                 "Texture2DArray", "VolumeTexture", "TextureRenderTarget2D"):
         keep, drop = [], []
         for p in inv[cls]:
-            (drop if is_excluded(p.split(".")[0]) else keep).append(p)
+            (drop if is_excluded(p.split(".")[0], EXCLUDE) else keep).append(p)
         kept[cls] = keep
         if cls in ("StaticMesh", "SkeletalMesh"):
             ex["meshes"].extend(drop)
@@ -948,21 +900,17 @@ def main():
                     smats = asset.get_editor_property("static_materials")
                     for slot_i, sm in enumerate(smats or []):
                         try:
-                            slot_name = str(sm.get_editor_property("material_slot_name"))
-                        except Exception:
-                            slot_name = None
-                        try:
                             mi = sm.get_editor_property("material_interface")
                         except Exception:
                             mi = None
-                        mats.append(resolve_material_link(mi, slot_i, slot_name))
+                        mats.append(resolve_material_link(mi, slot_i))
                 else:
                     for slot_i, sm in enumerate(asset.get_editor_property("materials") or []):
                         try:
                             mi = sm.get_editor_property("material_interface")
                         except Exception:
                             mi = None
-                        mats.append(resolve_material_link(mi, slot_i, None))
+                        mats.append(resolve_material_link(mi, slot_i))
             except Exception as exc:
                 log_warn("material slots for %s failed: %s" % (path, exc))
                 MANIFEST["failures"].append(
@@ -990,7 +938,7 @@ def main():
                         if f is None:
                             if ap is None:
                                 t["note"] = "material param has no texture assigned"
-                            elif is_excluded(ap):
+                            elif is_excluded(ap, EXCLUDE):
                                 t["note"] = "texture in excluded path %s" % json.dumps(MANIFEST["excluded_paths"])
                             elif not ap.startswith("/Game/"):
                                 t["note"] = "texture lives outside this project (%s)" % ap.split("/")[1]

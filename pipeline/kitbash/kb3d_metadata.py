@@ -33,13 +33,6 @@ man = json.load(open(MAN, encoding="utf-8"))
 by_name = {g["group"]: g for g in man.get("groups") or []}
 
 
-def tree(o):
-    out = [o]
-    for c in o.children:
-        out.extend(tree(c))
-    return out
-
-
 def resolve(rel):
     if not rel:
         return None
@@ -56,7 +49,7 @@ for r in [o for o in scene.objects if o.parent is None]:
     g = by_name.get(r.name)
     if g is None:
         continue
-    meshes = [n for n in tree(r) if n.type == 'MESH' and n.data]
+    meshes = [n for n in (r, *r.children_recursive) if n.type == 'MESH' and n.data]
     if not meshes:
         continue
 

@@ -1,26 +1,38 @@
 """asset_service - local, non-destructive asset registry (Pharos).
 
-Modules:
-    agent_docs          Generate markdown documentation for AI agents
-    audio_import        Audio crawler / scanner importer
-    browse              Localhost web UI and REST API
-    collection_import   Collection CSV metadata importer
-    config              Library configuration and directory paths
-    db                  SQLite schema, FTS5 search, migrations
-    fbx_dims            Bounding box and dimension extraction for FBX
-    imgmeta             Image pixel size from header bytes; map role of a file name
-    init                Initial library setup and auto-configuration
-    meshes_import       Mesh manifest importer and linker
-    scanner             Direct disk scanner for meshes and audio
-    scene_builder       Scene assembly and layout primitives
-    scene_manifest      Scene description and manifest generator
-    skeleton            Bone names and rig family of FBX / BVH files
-    textmatch           The one word matcher: tokens, stems, themes, queries
-    textures_import     Texture index importer
-    uasset_parser       Binary Unreal .uasset/.umap header parser
-    verify_importable   Blender FBX import probe for one file
+The commands (python pharos.py <command>, see __main__):
+    init, survey, library_map (map), ingest, chains (convert | extract |
+    previews), measure, doctor, agent_docs (docs), browse (serve | setup)
 
-Everything in this package treats the canonical asset roots as read-only.
+The server:
+    browse              the HTTP routes
+    startup             what runs before the first request: scans, importers
+    api_meshes, api_textures, api_audio, api_collection, api_anim,
+    api_library         one module per section: the answers of /api/...
+    api_common          parameters, the one matcher, the list envelope
+    served_files        what may be read from disk (the jail)
+    pages               the HTML: templates and the home page
+    setup_flow          the /setup page's survey and indexing jobs
+
+The registry and what fills it:
+    db                  SQLite schema, registry stamps, source signatures
+    scanner             a folder's models, texture sets and sounds
+    measure, fbx_dims   facts of a model or clip file, standard library only
+    meshes_import, textures_import, audio_import, collection_import,
+    clips_import, folders_import    one importer per table
+    skeleton, imgmeta, material_roles, textmatch    what the importers know
+    kinds, library_keys, config     extensions, keys and paths, shared by all
+
+Scenes and pictures (Blender does the work, headless):
+    scene_manifest      the scene file: schema, validation, budget
+    scene_builder       builds a scene file into a .blend (runs in Blender)
+    sheets, blender_render          contact sheets and model tiles
+    blender_measure     the record Blender-side scripts write
+    verify_importable   import probe for one file
+    kb3d_paths          KitBash3D path and key rules
+
+Everything in this package treats the library as read-only, except its
+own _Agent_Files folder and the Exports folder of a pack it converts.
 """
 
 __version__ = "1.0.3"

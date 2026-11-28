@@ -6,7 +6,7 @@ purchases page.
 
 CSV: <library_root>/<collection section>/<collection_csv> -- the filename
 comes from config.CSV_PATH, whose default is the owner-library name
-"3D_Assets_Overview.csv" (see config.py:123 for why that default stays).
+"3D_Assets_Overview.csv" (config._bind says why that default stays).
 Columns: Name, Service, Type, Seller / Author, Purchased, Price (USD),
          Product URL, Local Folder, Images
 Local Folder holds scraped product images; the first one (sorted) becomes

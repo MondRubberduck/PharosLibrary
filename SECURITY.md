@@ -9,8 +9,10 @@ Pharos is a **single-user, localhost tool with no authentication by design**.
   endpoint to your network with zero authentication. The server prints a
   loud warning if you do. Don't.
 - File-serving routes are path-jailed to the configured library roots.
-- The library on disk is never modified; only the registry DB, previews
-  cache, and generated index files are written.
+- Asset files are never modified. Inside the library Pharos writes only
+  its own `_Agent_Files` folder and, when you ask for a conversion, a
+  pack's `Exports` folder; the registry DB and the previews cache live
+  outside it.
 
 Report issues via GitHub issues. There is no bounty program; this is a
 personal tool shared as MIT source.

@@ -276,8 +276,8 @@ def run(db_path: str, force: bool = False) -> dict:
         _c.close()
     except Exception:                                     # noqa: BLE001
         counts["anim_packs"] = 0
-    # explicit completion feedback: counts + folders nobody indexed, so a
-    # human watching the console never wonders whether it worked
+    # explicit completion feedback: the counts, so a human watching the
+    # console never wonders whether it worked
     print(f"INGESTION COMPLETE -- collection={counts['collection']}"
           f" textures={counts['textures']} audio={counts['audio']}"
           f" meshes={counts['meshes']} anim_packs={counts['anim_packs']}", flush=True)

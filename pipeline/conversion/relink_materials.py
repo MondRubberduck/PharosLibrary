@@ -76,30 +76,21 @@ teardown crash long after the work is done).
 import datetime
 import json
 import os
-import re
 import sys
 import time
 import traceback
 
 import unreal
 
+# Unreal runs a script without its folder on sys.path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ue_common import field as _field, is_excluded, load_job, tex_obj_path  # noqa: E402
+
 # --------------------------------------------------------------------------- #
 # job loading  (identical contract to export_pack.py)
 # --------------------------------------------------------------------------- #
 
-def _load_job():
-    raw = os.environ.get("AMCONV_JOB", "")
-    if not raw:
-        # fall back to "script.py -- /path/to/job.json" style invocation
-        argv = [a for a in sys.argv if a.lower().endswith(".json")]
-        if argv:
-            with open(argv[-1], "r", encoding="utf-8") as fh:
-                return json.load(fh)
-        raise RuntimeError("no job given: set AMCONV_JOB to a JSON file path")
-    return json.loads(raw)
-
-
-JOB = _load_job()
+JOB = load_job()
 LOG = []
 
 DEFAULT_EXCLUDE = ["EpicContent"]
@@ -124,25 +115,9 @@ def log_warn(msg):
     unreal.log_warning(line)
 
 
-def fwd(p):
-    return p.replace("\\", "/") if p else p
-
-
 # --------------------------------------------------------------------------- #
 # filesystem / naming helpers
 # --------------------------------------------------------------------------- #
-
-def tex_obj_path(tex):
-    """'/Game/A/B.T' -> '/Game/A/B' ('' when None).  Same rule as export_pack.py."""
-    if tex is None:
-        return None
-    try:
-        pn = tex.get_path_name()
-    except Exception:
-        return None
-    if not pn:
-        return None
-    return pn.split(".")[0] if "." in pn.rsplit("/", 1)[-1] else pn
 
 
 def obj_class_name(obj):
@@ -157,17 +132,6 @@ def obj_name(obj):
         return str(obj.get_name())
     except Exception:
         return "?"
-
-
-def is_excluded(package_path):
-    """True when a path segment equals an excluded folder name (case-insensitive)."""
-    if not EXCLUDE or not package_path:
-        return False
-    segs = [s.lower() for s in package_path.split("/") if s]
-    for e in EXCLUDE:
-        if e in segs:
-            return True
-    return False
 
 
 # --------------------------------------------------------------------------- #
@@ -186,25 +150,6 @@ def _num_or_none(v):
         return float(v)
     except Exception:
         return None
-
-
-def _field(obj, *names):
-    if obj is None:
-        return None
-    for n in names:
-        try:
-            v = getattr(obj, n)
-            if v is not None:
-                return v
-        except Exception:
-            pass
-        try:
-            v = obj.get_editor_property(n)
-            if v is not None:
-                return v
-        except Exception:
-            pass
-    return None
 
 
 def _vec3(v):
@@ -594,7 +539,7 @@ def main():
 
     def excluded_note(ap):
         """Why a resolved parameter has no file -- same wording as export_pack.py."""
-        if is_excluded(ap):
+        if is_excluded(ap, EXCLUDE):
             return "texture in excluded path %s" % json.dumps(MANIFEST.get("excluded_paths")
                                                               or DEFAULT_EXCLUDE)
         if not ap.startswith("/Game/"):

@@ -4,8 +4,8 @@ Written by `pharos.py measure --clips <animation folder>` (ingest runs it
 for the animation section) from measure.py's records: duration, fps,
 frames, root motion, skeleton signature and family, bone names, whether
 the file also carries a mesh. The animation API, the agent docs and the
-MCP server read it; a registry without it (an older ingest) still
-answers from the legacy pack tables until the next ingest.
+MCP server read it; a registry without it answers with no clips until
+the next ingest.
 """
 
 from __future__ import annotations

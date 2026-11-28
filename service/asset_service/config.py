@@ -38,8 +38,8 @@ _DEFAULTS = {
     # optional path to a host-app extension status file (echoed as
     # extension_status by /api/stats)
     "extension_status_file": "",
-    # top-level folders the native chain and the scanner skip; written
-    # by ingest from the library map
+    # top-level folders the native chain skips; written by ingest from
+    # the library map
     "indexer_skip_dirs": [],
     # directories whose CHILDREN may carry Exports/manifest.json (pack
     # exports) or Exports/kit_manifest.json (kit exports) produced by the

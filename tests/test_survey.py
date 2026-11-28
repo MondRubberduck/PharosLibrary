@@ -555,8 +555,6 @@ def test_extract_hands_the_scripts_only_the_approved_folders():
             try:
                 allow = pcfg.map_folders()
                 assert allow == {"kits/alpha"}, allow
-                assert pcfg.in_map_folders(str(lib / "Kits" / "Alpha" / "kb3d_Alpha.blender.native"), allow, str(lib))
-                assert not pcfg.in_map_folders(str(lib / "Kits" / "Gamma" / "kb3d_Gamma.blender.native"), allow, str(lib))
             finally:
                 if old is None:
                     del os.environ["PHAROS_MAP_FOLDERS"]

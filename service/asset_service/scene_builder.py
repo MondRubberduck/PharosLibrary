@@ -35,7 +35,7 @@ import re
 import sys
 from pathlib import Path
 import mathutils
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 
 def build(manifest_path: str, save_path: str = None, pack_textures: bool = False):
@@ -194,8 +194,7 @@ def default_save_path(manifest_path, scene_name: str) -> Path:
     name = (scene_name or "").strip() or Path(manifest_path).stem
     slug = re.sub(r"[^\w.-]+", "_", name).strip("._") or Path(manifest_path).stem
     try:
-        import sys as _sys
-        _sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from asset_service import config as _cfg
         cfg = _cfg.load()
         root = cfg.get("library_root")
@@ -1005,8 +1004,7 @@ def _remap_dead_kb3d_images():
     # (they once did: cache stripped 'kb3d_', lookup kept it, and the
     # cache could never hit)
     try:
-        import sys as _sys
-        _sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from asset_service.kb3d_paths import (kit_key_from_texture_dir,
                                               dead_texture_kit)
     except Exception:
@@ -1157,7 +1155,6 @@ def _skin_correction(arm, meshes):
     on a tie). A rule per mesh and per longest axis once turned correctly
     placed eyes and shoes off the body and lay a T-posed body flat because
     its arm span beat its height."""
-    from mathutils import Matrix, Vector
     bones = arm.data.bones
     if not bones:
         return None
@@ -1190,7 +1187,6 @@ def _rebind_skin(arm, meshes) -> int:
     turn the whole skin onto the bones with one rotation decided for all
     its meshes (see _skin_correction). Meshes skinned to another armature
     are left alone. Returns how many were re-bound."""
-    from mathutils import Matrix
     bpy.context.view_layer.update()
     skinned = [me for me in meshes if me.type == 'MESH'
                and any(m.type == 'ARMATURE' and m.object is arm for m in me.modifiers)]
@@ -1284,7 +1280,6 @@ def _strip_root_travel(action, body) -> float:
     1.15 m). A root that is the hips itself (Mixamo) keeps its vertical
     motion (a sit-down must sink) and loses the linear travel of its
     horizontal channels. Returns the travel removed, in armature units."""
-    from mathutils import Vector
     arm = body if body.type == 'ARMATURE' else next(
         (o for o in body.children_recursive if o.type == 'ARMATURE'), None)
     if arm is None:
@@ -1377,7 +1372,6 @@ def _build_crowd(group, ground_y, index=0):
         # imported, re-bound body (six groups once imported it six times,
         # 27 s to 115 s), with the import's own rotation and no clip yet
         # (it once carried the first group's heading and take)
-        from mathutils import Matrix
         body_root = _duplicate_hierarchy(cached[0])
         body_root.rotation_euler = cached[1].copy()
         body_root.location = (0.0, 0.0, 0.0)

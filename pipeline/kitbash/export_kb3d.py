@@ -30,13 +30,6 @@ scene = bpy.context.scene
 roots = [o for o in scene.objects if o.parent is None]
 
 
-def tree(o):
-    out = [o]
-    for c in o.children:
-        out.extend(tree(c))
-    return out
-
-
 def group_stats(nodes):
     """(meshes, triangles, vertices, dims, materials, bbox_min, bbox_max)
     of an assembly, measured by blender_measure (the same corners the
@@ -50,7 +43,7 @@ records = []
 failed = []
 t0 = time.time()
 for r in roots:
-    nodes = tree(r)
+    nodes = [r, *r.children_recursive]
     meshes, tris, verts, dims, mats, bbox_min, bbox_max = group_stats(nodes)
     if not meshes:
         continue
@@ -108,8 +101,7 @@ if not records:
     print("KB3D_EXPORT_FAILED " + json.dumps(
         {"kit": KIT, "failed": len(failed), "errors": failed[:5]}))
     print("no groups exported -- kit_manifest.json NOT written")
-    import sys as _sys
-    _sys.exit(1)
+    sys.exit(1)
 
 man = {
     "schema": "pharos.kb3d.export/v1",

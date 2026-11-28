@@ -3,7 +3,9 @@
     python -m asset_service.scanner <folder> [--dry-run] [--verbose]
 
 Discovers:
-  - Mesh files (.fbx, .obj, .glb, .gltf, .stl, .usd, .blend) → mesh records
+  - Model files (.fbx, .obj, .glb, .gltf, .stl) → mesh records with the
+    facts measure.py reads from the file; a .blend is listed without them
+    (its content is Blender's to read: pharos.py extract)
   - Texture folders (albedo/normal/roughness/… files grouped by stem) → texture sets
   - Audio files (.wav, .ogg, .mp3, .flac) → audio records with duration
   - Converted packs (a folder holding Exports/manifest.json or
@@ -11,16 +13,13 @@ Discovers:
     vendor's source files beside it are not served a second time); the
     rows are imported through their manifests (pharos.py ingest), the
     scan rows of the exported files are parked behind them and lend them
-    the measured file facts (units, pivot, LOD, skin). Scanning an
-    Exports folder directly still reads its manifest.json for GEOMETRY
-    STATS (triangles/bbox)
+    the measured file facts (units, pivot, LOD, skin). An Exports folder
+    can be scanned directly too
   - A model file that already has a row from a richer source (native/blend
     measured in Blender, leartes/kitbash3d from a manifest) is SKIPPED: one
     file, one description. An earlier scan row of such a file is removed
 
 The scanner is honest about its limits:
-  - FBX bounding boxes are extracted when possible (binary FBX parse for
-    geometry extents); OBJ/GLB/STL by measure.py (standard library)
   - Material wiring is NOT joined here — that lives in meshes_import.py
     via the crawler indexes + export manifests
   - Every fact comes from one read of the file (measure.py); unreadable
@@ -75,12 +74,6 @@ def detect_channel(filename: str) -> Optional[str]:
         if pat.search(filename):
             return role
     return None
-
-
-# ---------------------------------------------------------------------------
-# FBX bounding box extraction (binary, no dependencies)
-# ---------------------------------------------------------------------------
-
 
 
 # ---------------------------------------------------------------------------
@@ -139,10 +132,9 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
     if not folder.is_dir():
         raise NotADirectoryError(f"not a directory: {folder}")
 
-    folder_str = folder.as_posix()
     summary = {
         "meshes": 0, "parked": 0, "texture_sets": 0, "audio": 0,
-        "manifests_read": 0, "skipped": 0, "errors": 0,
+        "skipped": 0, "errors": 0,
     }
 
     conn = None
@@ -217,21 +209,6 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
             conn.commit()
             print(f"  removed {len(stale)} earlier scan row(s) of source files inside "
                   f"converted pack(s)", flush=True)
-
-    manifests = {}
-    for mf in folder.rglob("manifest.json"):
-        # skip .bak files — only exact filename (handover instruction)
-        if mf.name != "manifest.json":
-            continue
-        if "Exports" not in str(mf.parent) or mf.parent.parent in converted:
-            continue
-        try:
-            m = json.loads(mf.read_text(encoding="utf-8"))
-            if "meshes" in m:
-                manifests[mf.parent.parent] = m
-                summary["manifests_read"] += 1
-        except (ValueError, OSError):
-            pass
 
     # --- pass 2: walk files ---
     mesh_files = []
@@ -313,14 +290,6 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
         reg.close()
 
     # --- mesh records ---
-    # if a manifest covers this folder, use its data (exact wiring)
-    manifest_meshes = {}  # fbx_path -> record
-    for parent, m in manifests.items():
-        for me in m.get("meshes", []):
-            fbx = me.get("fbx", "")
-            if fbx:
-                manifest_meshes[fbx] = me
-
     # every fact comes from ONE read of the file (measure.py), cached per
     # folder under _Agent_Files/index: a re-scan reads only changed files
     from asset_service import measure as _measure
@@ -337,7 +306,6 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
 
     try:
         for mf in mesh_files:
-            rel = mf.relative_to(folder).as_posix()
             name = mf.stem
 
             try:
@@ -354,34 +322,16 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
                     if m.get("error") and not size and verbose:
                         print(f"  [warn] {mf.name}: {m['error']}", flush=True)
                 kind = "SkeletalMesh" if m and m.get("kind") == "skeletal" else "mesh"
-                # check manifest first
-                me = manifest_meshes.get(mf.as_posix()) or manifest_meshes.get(rel)
-                if me:
-                    # counts from the file itself when it parses: the
-                    # manifest's engine count is render LOD0 (the reduced
-                    # Nanite fallback), not the exported source mesh
-                    record = {
-                        "name": name, "pack": folder.name, "source": "scan",
-                        "kind": me.get("kind", kind),
-                        "fbx": mf.as_posix(), "on_disk": 1,
-                        "bytes": mf.stat().st_size,
-                        "triangles": (m["triangles"] if m and m["triangles"] is not None
-                                      else me.get("triangles")),
-                        "vertices": (m["vertices"] if m and m["vertices"] is not None
-                                     else me.get("vertices")),
-                        "bbox": size or me.get("bbox_m") or [0, 0, 0],
-                    }
-                else:
-                    record = {
-                        "name": name, "pack": folder.name, "source": "scan",
-                        "kind": kind, "fbx": mf.as_posix(), "on_disk": 1,
-                        "bytes": mf.stat().st_size,
-                        # unknown stays NULL: a 0 passed every max_tri
-                        # filter for free (same rule as meshes_import)
-                        "triangles": m["triangles"] if m else None,
-                        "vertices": m["vertices"] if m else None,
-                        "bbox": size or [0, 0, 0],
-                    }
+                record = {
+                    "name": name, "pack": folder.name, "source": "scan",
+                    "kind": kind, "fbx": mf.as_posix(), "on_disk": 1,
+                    "bytes": mf.stat().st_size,
+                    # unknown stays NULL: a 0 passed every max_tri
+                    # filter for free (same rule as meshes_import)
+                    "triangles": m["triangles"] if m else None,
+                    "vertices": m["vertices"] if m else None,
+                    "bbox": size or [0, 0, 0],
+                }
                 record["facts"] = facts
                 record["corners"] = (lo, hi)
                 record["materials"] = (m or {}).get("materials") or []
@@ -391,8 +341,7 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
                     if verbose:
                         print(f"  [mesh] {record['name']} tri={record['triangles']}")
                 else:
-                    _insert_mesh(conn, record, folder_str,
-                                 "meshes_parked" if covered else "meshes")
+                    _insert_mesh(conn, record, "meshes_parked" if covered else "meshes")
                 summary["parked" if covered else "meshes"] += 1
             except Exception as exc:                          # noqa: BLE001
                 summary["errors"] += 1
@@ -424,7 +373,7 @@ def scan_folder(folder: Path, dry_run: bool = False, verbose: bool = False,
                 if verbose:
                     print(f"  [tex]  {stem} -> {list(channels.keys())}")
             else:
-                _insert_texture_set(conn, stem, files, channels, parent)
+                _insert_texture_set(conn, stem, files, parent)
                 summary["texture_sets"] += 1
 
         # --- audio ---
@@ -479,7 +428,7 @@ def _word_meta(name: str, context: str, themes_table: dict,
                        ensure_ascii=False))
 
 
-def _insert_mesh(conn, record, root, table="meshes"):
+def _insert_mesh(conn, record, table="meshes"):
     from asset_service.meshes_import import scan_meta
     tags, meta = scan_meta(record["name"], record["pack"], record["fbx"])
     # one place per file: served (meshes) or parked (meshes_parked)
@@ -517,7 +466,7 @@ def _audio_themes() -> dict:
     return AUDIO_THEMES
 
 
-def _insert_texture_set(conn, stem, files, channels, folder):
+def _insert_texture_set(conn, stem, files, folder):
     first = sorted(files)[0]
     # the same file-derived facts the texture importer serves (measured
     # pixel size, which file is which map, a preview as thumb): a scanned
@@ -630,7 +579,7 @@ def main(argv=None) -> int:
     print(f"  meshes:        {summary['meshes']}")
     print(f"  texture sets:  {summary['texture_sets']}")
     print(f"  audio:         {summary['audio']}")
-    print(f"  manifests:     {summary['manifests_read']}")
+    print("  manifests:     0")        # converted packs come in through ingest
     return 0
 
 

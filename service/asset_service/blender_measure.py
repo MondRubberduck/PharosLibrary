@@ -16,7 +16,7 @@ the Blender pass are interchangeable rows for the importer.
 import bpy      # noqa: F401  (Blender only)
 import mathutils
 
-_PIVOT_TOL = 0.05
+from asset_service import measure
 
 
 def scene_scale() -> float:
@@ -28,36 +28,13 @@ def scene_scale() -> float:
 
 def pivot_class(lo, hi, origin, up=2):
     """Where `origin` sits in the box [lo, hi]: base-centre, corner,
-    centre, top, outside, other (the same classes as measure.py)."""
+    centre, top, outside, other. measure.py's rule (the stdlib pass and
+    the Blender pass write interchangeable rows), asked about a point
+    instead of the file's origin."""
     if lo is None or hi is None:
         return None
-    size = [hi[i] - lo[i] for i in range(3)]
-    if max(size) <= 0:
-        return None
-    tol = max(size) * _PIVOT_TOL
-    pos = []
-    for i in range(3):
-        if size[i] <= tol:
-            # a flat axis: centred when the origin lies in the slab
-            if lo[i] - tol <= origin[i] <= hi[i] + tol:
-                pos.append(0.5)
-                continue
-            return "outside"
-        pos.append((origin[i] - lo[i]) / size[i])
-    if any(p < -0.05 or p > 1.05 for p in pos):
-        return "outside"
-    horiz = [pos[i] for i in range(3) if i != up]
-    centred = all(0.35 <= p <= 0.65 for p in horiz)
-    v = pos[up]
-    if v <= 0.08 and centred:
-        return "base-centre"
-    if v <= 0.08 and all(p <= 0.12 or p >= 0.88 for p in horiz):
-        return "corner"
-    if 0.35 <= v <= 0.65 and centred:
-        return "centre"
-    if v >= 0.92 and centred:
-        return "top"
-    return "other"
+    return measure.pivot_class([lo[i] - origin[i] for i in range(3)],
+                               [hi[i] - origin[i] for i in range(3)], up)
 
 
 def _corners(objects, scale):

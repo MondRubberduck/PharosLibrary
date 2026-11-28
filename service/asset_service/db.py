@@ -12,18 +12,12 @@ at the first start of a registry that still carries them.
 
 Safety: this module only ever writes to the registry database under the
 configured registry dir -- never to files under the canonical asset roots.
-
-CLI:
-    python db.py --db <registry>/assets.sqlite --init
-    python db.py --db ... --stats
 """
 
 from __future__ import annotations
 
 import sqlite3
-import sys
 from pathlib import Path
-from asset_service import config
 from typing import Any, Optional
 
 SCHEMA_VERSION = 6
@@ -295,25 +289,6 @@ def db_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     return out
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    argv = argv if argv is not None else sys.argv[1:]
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Pharos registry utilities")
-    parser.add_argument("--db", default=config.DB_PATH)
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--init", action="store_true", help="create/migrate the schema")
-    group.add_argument("--stats", action="store_true", help="print registry statistics")
-    args = parser.parse_args(argv)
-
-    conn = init_db(args.db) if args.init else connect(args.db)
-    if args.init:
-        print(f"initialized {args.db} (schema v{SCHEMA_VERSION})")
-    for key, value in db_stats(conn).items():
-        print(f"  {key}: {value}")
-    return 0
-
-
 def anim_clip_count(conn: sqlite3.Connection, section: Optional[str],
                     packs: bool = False) -> int:
     """Clips (packs=True: their folders) of the configured animation
@@ -333,6 +308,3 @@ def anim_clip_count(conn: sqlite3.Connection, section: Optional[str],
         except sqlite3.OperationalError:
             return 0
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

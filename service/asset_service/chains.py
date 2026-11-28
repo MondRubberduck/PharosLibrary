@@ -163,7 +163,7 @@ def convert(argv: list) -> int:
     if args.relink_only:
         # a converted pack was approved when it was exported; the survey
         # drops that spent decision with the state change, and the pack
-        # stays the owner's to rewire (engine-free: the relink writes the
+        # stays the owner's to rewire (the relink writes the
         # manifest's recipes and nothing else)
         seen = {r["folder"].lower() for r in ready}
         for r in sorted(rows.values(), key=lambda r: r["folder"].lower()):

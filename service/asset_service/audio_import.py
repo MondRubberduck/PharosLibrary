@@ -149,20 +149,7 @@ def import_audio(db_path: str | Path, root=None) -> int:
                 pass
 
         n = 0
-        # cp1252/latin-1 fallback: strict utf-8 emptied the whole audio
-        # section when the crawl index carried non-ASCII filenames
-        raw = jsonl_file.read_bytes()
-        text = None
-        for enc in ("utf-8", "cp1252", "latin-1"):
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        if text is None:
-            raise UnicodeDecodeError("audio index", raw[:1], 0, 1,
-                                     "undecodable")
-        for line in text.splitlines():
+        for line in tm.decode(jsonl_file.read_bytes()).splitlines():
                 line = line.strip()
                 if not line:
                     continue

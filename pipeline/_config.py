@@ -3,9 +3,8 @@
 Standalone scripts read the SAME pharos_config.json the app uses.
 Resolution order: PHAROS_CONFIG env var, then the repo's
 service/asset_service/pharos_config.json. Env overrides beat config:
-PHAROS_LIBRARY_ROOT beats library_root, PHAROS_AUDIO_ROOT beats the
-audio section, and so on. Scripts stay runnable without the app
-installed -- only this file + a config json are needed.
+PHAROS_LIBRARY_ROOT beats library_root. Scripts stay runnable without
+the app installed -- only this file + a config json are needed.
 """
 
 import glob
@@ -51,19 +50,6 @@ def map_folders() -> set:
     raw = os.environ.get("PHAROS_MAP_FOLDERS", "")
     return {f.replace("\\", "/").strip("/").lower()
             for f in raw.split(os.pathsep) if f.strip()}
-
-
-def in_map_folders(path: str, allow: set, lib: str = "") -> bool:
-    """True when `path` (absolute) is one of the allowed folders or lies
-    below one; always True when nothing is restricted."""
-    if not allow:
-        return True
-    lib = lib or library_root()
-    try:
-        rel = os.path.relpath(path, lib).replace("\\", "/").strip("/").lower()
-    except ValueError:
-        return False
-    return any(rel == a or rel.startswith(a + "/") for a in allow)
 
 
 def map_folder_list() -> list:

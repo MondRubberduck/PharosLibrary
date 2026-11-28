@@ -533,3 +533,15 @@ def pretty(stem: str, fallback=None) -> str:
 def kebab(text) -> str:
     """'Sci-Fi & Space' -> 'sci-fi-space': the facet spelling of a word."""
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+
+
+def decode(raw: bytes) -> str:
+    """The text of an index file whatever wrote it: UTF-8, else the
+    Windows code page, else byte for byte (a crawler index carried one
+    non-UTF-8 filename byte, and strict UTF-8 emptied the whole section)."""
+    for enc in ("utf-8", "cp1252"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")

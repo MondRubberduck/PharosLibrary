@@ -738,11 +738,7 @@ def main(argv=None) -> int:
                   "surface will be grey")
     if args.budget:
         if not args.db:
-            import os
-            import sys
-            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            from asset_service import config
-            default_db = os.environ.get("PHAROS_DB", config.DB_PATH)
+            default_db = _registry_root()[0]
             if Path(default_db).is_file():
                 args.db = default_db
             else:
