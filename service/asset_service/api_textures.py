@@ -4,11 +4,11 @@ measured pixel size and map roles.
 
 from __future__ import annotations
 
-import json
-import sqlite3
+from urllib.parse import quote
 
-from asset_service import config, db, served_files, textures_import
-from asset_service.api_common import Params, match_rows, parse_query, row_context, suggest
+from asset_service import config, served_files, textures_import
+from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query, row_by_id,
+                                      row_context, suggest, table_rows)
 
 
 CLUSTERS = [
@@ -40,21 +40,7 @@ CLUSTERS = [
 
 
 def _rows() -> list:
-    conn = db.connect(config.DB_PATH)
-    try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM textures ORDER BY grp, sub, name")]
-    except sqlite3.OperationalError:
-        rows = []       # table not created yet (importer skipped) -> empty
-    finally:
-        conn.close()
-    for r in rows:
-        for key in ("tags", "meta", "files", "images"):
-            try:
-                r[key] = json.loads(r.get(key) or "[]")
-            except (ValueError, TypeError):
-                r[key] = []
-    return rows
+    return table_rows("textures", "grp, sub, name", ("tags", "meta", "files", "images"))
 
 
 def tree() -> dict:
@@ -85,9 +71,7 @@ def search(params: dict) -> dict:
     page, size = P.page_size(24)
     query = parse_query(q_raw, P)
     if query.empty:
-        return P.done({"total": 0, "exact": 0, "mode": "and", "page": page,
-                       "size": size, "q": q, "items": []})
-    from urllib.parse import quote as _q
+        return P.done(listing(q, page, size, 0, "and", []))
     all_rows = _rows()
     grp = P.pick("group", grp, {r["grp"] for r in all_rows})
     sub = P.pick("sub", sub, {r["sub"] for r in all_rows})
@@ -126,22 +110,20 @@ def search(params: dict) -> dict:
             continue
         rows.append(r)
     name_of = lambda r: r["name"] or ""                       # noqa: E731
-    matched, mode = match_rows(rows, query, name_of, row_context,
-                                CLUSTERS)
+    matched, mode = match_rows(rows, query, name_of, row_context, CLUSTERS)
     if mode == "and":
         matched.sort(key=lambda e: (e["tier"], -e["score"], e["r"]["grp"],
                                     e["r"]["sub"],
                                     (e["r"]["name"] or "").lower()))
     items = []
-    lo = (page - 1) * size
-    for e in matched[lo:lo + size]:
+    for e in page_of(matched, page, size):
         r = e["r"]
         meta = r["meta"] if isinstance(r["meta"], dict) else {}
         entry = {
             "id": r["id"], "name": r["name"], "grp": r["grp"], "sub": r["sub"],
             "image_count": len(r["images"]),
             "res": meta.get("res") or "",
-            "thumb": "/timg?path=" + _q(r["thumb"]) if r["thumb"] else "",
+            "thumb": "/timg?path=" + quote(r["thumb"]) if r["thumb"] else "",
             "tier": e["tier"]}
         if meta.get("px"):
             entry["px"] = meta["px"]              # measured, not the folder name
@@ -150,30 +132,21 @@ def search(params: dict) -> dict:
         # the set's folder: a scene manifest's textures[] needs it
         entry["folder"] = served_files.lib_rel(r["folder"] or "")
         items.append(entry)
-    total = len(matched)
-    resp = {"total": total, "exact": total if mode == "and" else 0,
-            "mode": mode, "page": page, "size": size, "q": q,
-            # a set's folder is root + "/" + folder
-            "root": config.LIBRARY_ROOT.as_posix(), "items": items}
+    resp = listing(q, page, size, len(matched), mode, items,
+                   # a set's folder is root + "/" + folder
+                   root=config.LIBRARY_ROOT.as_posix())
     if min_px:
         resp["unmeasured_excluded"] = unmeasured
-    suggest(resp, query, rows, name_of,
-             matched[0]["tier"] if matched else 0)
+    suggest(resp, query, rows, name_of, matched[0]["tier"] if matched else 0)
     return P.done(resp)
 
 
 def item(params: dict) -> dict:
-    try:
-        tid = int((params.get("id") or ["0"])[0])
-    except ValueError:
-        return {"error": "bad id"}
-    from urllib.parse import quote as _q
-    rows = _rows()
-    r = next((x for x in rows if x["id"] == tid), None)
-    if r is None:
-        return {"error": "not found"}
+    r, error = row_by_id(_rows, params)
+    if error:
+        return error
     meta = r["meta"] if isinstance(r["meta"], dict) else {}
-    r["images"] = ["/timg?path=" + _q(i) for i in r["images"]]
+    r["images"] = ["/timg?path=" + quote(i) for i in r["images"]]
     total_mb = (r.get("bytes") or 0) / 1e6
     r["size_str"] = (f"{total_mb:.0f} MB" if total_mb >= 1
                      else f"{(r.get('bytes') or 0) / 1e3:.0f} KB")

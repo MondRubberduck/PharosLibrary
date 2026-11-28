@@ -14,7 +14,8 @@ from typing import Optional
 
 from asset_service import clips_import, config, db, served_files, skeleton
 from asset_service import textmatch as tm
-from asset_service.api_common import Params, match_rows, parse_query, related_words, suggest
+from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query,
+                                      related_words, suggest)
 
 
 # Concept clusters for tiered ("meta") search: exact title match first, then
@@ -310,9 +311,8 @@ def search(params: dict) -> dict:
     if query.empty:
         # every token was dropped (single letters / punctuation) -- such a
         # query must match nothing, never the whole library
-        return P.done({"total": 0, "exact": 0, "mode": "and", "page": page,
-                       "size": size, "q": q,
-                       "root": config.LIBRARY_ROOT.as_posix(), "clips": []})
+        return P.done(listing(q, page, size, 0, "and", [], key="clips",
+                              root=config.LIBRARY_ROOT.as_posix()))
     for r in rows:
         base = r["rel"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
         r["folder"] = r["pack"][len(prefix):]
@@ -342,8 +342,7 @@ def search(params: dict) -> dict:
         tail.sort(key=lambda e: (e["r"]["folder"], e["r"]["title"]))
         matched = matched + tail
     items = []
-    lo = (page - 1) * size
-    for e in matched[lo:lo + size]:
+    for e in page_of(matched, page, size):
         r = e["r"]
         key = preview_key(r["rel"])
         pv = (config.PREVIEW_DIR / (key + ".webm")).is_file()
@@ -367,11 +366,11 @@ def search(params: dict) -> dict:
                 "has_mesh": bool(r.get("has_mesh"))}
         items.append(item)
     total = len(matched)
-    resp = {"total": total, "exact": exact,
-            "mode": "or-fallback" if (query and exact == 0 and total) else "and",
-            "page": page, "size": size, "q": q,
-            # a clip's file is root + "/" + rel
-            "root": config.LIBRARY_ROOT.as_posix(), "clips": items}
+    resp = listing(q, page, size, total,
+                   "or-fallback" if (query and exact == 0 and total) else "and",
+                   items, key="clips", exact=exact,
+                   # a clip's file is root + "/" + rel
+                   root=config.LIBRARY_ROOT.as_posix())
     if items:
         # the character files a clip can play on, per folder on this page
         # (the same skeleton match /api/anim/tree lists): finding a body
@@ -384,6 +383,16 @@ def search(params: dict) -> dict:
             if skel.get(pk)}
     if dur_filter:
         resp["unmeasured_excluded"] = unmeasured
-    suggest(resp, query, rows, name_of,
-             matched[0]["tier"] if matched else 0)
+    suggest(resp, query, rows, name_of, matched[0]["tier"] if matched else 0)
     return P.done(resp)
+
+
+def store_preview(rel: str, webm: bytes, rate: float = 0.0) -> str:
+    """Keep the preview loop a page rendered for a clip (and the speed it
+    was filmed at); returns its key, the name /preview/<key>.webm serves."""
+    config.PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    key = preview_key(rel)
+    (config.PREVIEW_DIR / (key + ".webm")).write_bytes(webm)
+    if rate > 0:
+        (config.PREVIEW_DIR / (key + ".json")).write_text(json.dumps({"rate": rate}), encoding="utf-8")
+    return key

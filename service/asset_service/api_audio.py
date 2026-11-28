@@ -4,11 +4,9 @@ duration.
 
 from __future__ import annotations
 
-import json
-import sqlite3
-
-from asset_service import config, db
-from asset_service.api_common import Params, match_rows, parse_query, row_context, suggest
+from asset_service import config
+from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query, row_by_id,
+                                      row_context, suggest, table_rows)
 
 
 CLUSTERS = [
@@ -42,21 +40,7 @@ CLUSTERS = [
 
 
 def _rows() -> list:
-    conn = db.connect(config.DB_PATH)
-    try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM audio ORDER BY cat, sub, name")]
-    except sqlite3.OperationalError:
-        rows = []       # table not created yet (importer skipped) -> empty
-    finally:
-        conn.close()
-    for r in rows:
-        for key in ("tags", "meta"):
-            try:
-                r[key] = json.loads(r.get(key) or "[]")
-            except (ValueError, TypeError):
-                r[key] = []
-    return rows
+    return table_rows("audio", "cat, sub, name")
 
 
 def tree() -> dict:
@@ -86,8 +70,7 @@ def search(params: dict) -> dict:
     page, size = P.page_size(24)
     query = parse_query(q_raw, P)
     if query.empty:
-        return P.done({"total": 0, "exact": 0, "mode": "and", "page": page,
-                       "size": size, "q": q, "items": []})
+        return P.done(listing(q, page, size, 0, "and", []))
     all_rows = _rows()
     cat = P.pick("cat", cat, {r["cat"] for r in all_rows})
     sub = P.pick("sub", sub, {r["sub"] for r in all_rows})
@@ -104,37 +87,27 @@ def search(params: dict) -> dict:
             continue
         rows.append(r)
     name_of = lambda r: r["name"] or ""                       # noqa: E731
-    matched, mode = match_rows(rows, query, name_of, row_context,
-                                CLUSTERS)
+    matched, mode = match_rows(rows, query, name_of, row_context, CLUSTERS)
     if mode == "and":
         matched.sort(key=lambda e: (e["tier"], -e["score"], e["r"]["cat"],
                                     e["r"]["sub"],
                                     (e["r"]["name"] or "").lower()))
-    lo = (page - 1) * size
     items = [{"id": e["r"]["id"], "name": e["r"]["name"],
               "cat": e["r"]["cat"], "sub": e["r"]["sub"],
               "dur": e["r"]["dur"], "playable": e["r"]["playable"],
               "rel": e["r"]["rel"], "tier": e["tier"]}
-             for e in matched[lo:lo + size]]
-    total = len(matched)
-    resp = {"total": total, "exact": total if mode == "and" else 0,
-            "mode": mode, "page": page, "size": size, "q": q,
-            # a sound's file is root + "/" + rel
-            "root": config.AUDIO_ROOT.as_posix(), "items": items}
-    suggest(resp, query, rows, name_of,
-             matched[0]["tier"] if matched else 0)
+             for e in page_of(matched, page, size)]
+    resp = listing(q, page, size, len(matched), mode, items,
+                   # a sound's file is root + "/" + rel
+                   root=config.AUDIO_ROOT.as_posix())
+    suggest(resp, query, rows, name_of, matched[0]["tier"] if matched else 0)
     return P.done(resp)
 
 
 def item(params: dict) -> dict:
-    try:
-        aid = int((params.get("id") or ["0"])[0])
-    except ValueError:
-        return {"error": "bad id"}
-    rows = _rows()
-    r = next((x for x in rows if x["id"] == aid), None)
-    if r is None:
-        return {"error": "not found"}
+    r, error = row_by_id(_rows, params)
+    if error:
+        return error
     r["relfull"] = (config.AUDIO_ROOT / r["rel"]).as_posix()
-    r["tags"] = [t for t in r["tags"]][:18]
+    r["tags"] = r["tags"][:18]
     return r

@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from pathlib import Path
+from urllib.parse import quote
 
 from asset_service import config, db
-from asset_service.api_common import Params, match_rows, parse_query, row_context, suggest
-from asset_service.served_files import IMAGE_EXTS
+from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query, row_by_id,
+                                      row_context, suggest, table_rows)
+from asset_service.served_files import IMAGE_EXTS, jailed
 
 
 def _thumb_path(r):
@@ -53,14 +54,7 @@ CLUSTERS = [
 
 
 def _rows() -> list:
-    conn = db.connect(config.DB_PATH)
-    try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM collection ORDER BY store, name")]
-    except sqlite3.OperationalError:
-        rows = []       # table not created yet (importer skipped) -> empty
-    finally:
-        conn.close()
+    rows = table_rows("collection", "store, name", json_columns=())
     for r in rows:
         try:
             r["taglist"] = json.loads(r["tags"] or "[]")
@@ -106,10 +100,8 @@ def search(params: dict) -> dict:
     if query.empty:
         # every token was dropped (single letters / punctuation) -- such a
         # query must match nothing, never the whole library
-        return P.done({"total": 0, "exact": 0, "mode": "and", "page": page,
-                       "size": size, "q": q, "items": []})
+        return P.done(listing(q, page, size, 0, "and", []))
 
-    from urllib.parse import quote as _q
     all_rows = _rows()
     store = P.pick("store", store, {r["store"] for r in all_rows})
     group = P.pick("group", group, {r["type_group"] for r in all_rows})
@@ -136,14 +128,12 @@ def search(params: dict) -> dict:
             continue
         rows.append(r)
     name_of = lambda r: r["name"] or ""                       # noqa: E731
-    matched, mode = match_rows(rows, query, name_of, row_context,
-                                CLUSTERS)
+    matched, mode = match_rows(rows, query, name_of, row_context, CLUSTERS)
     if mode == "and":
         matched.sort(key=lambda e: (e["tier"], -e["score"], e["r"]["store"],
                                     (e["r"]["name"] or "").lower()))
     items = []
-    lo = (page - 1) * size
-    for e in matched[lo:lo + size]:
+    for e in page_of(matched, page, size):
         r = e["r"]
         items.append({
             "id": r["id"], "name": r["name"], "store": r["store"],
@@ -151,26 +141,17 @@ def search(params: dict) -> dict:
             "seller": r["seller"], "price": r["price"], "url": r["url"],
             "image_count": r["image_count"],
             "availability": r.get("availability") or "",
-            "thumb": "/cimg?path=" + _q(_thumb_path(r)) if _thumb_path(r) else "",
+            "thumb": "/cimg?path=" + quote(_thumb_path(r)) if _thumb_path(r) else "",
             "tier": e["tier"]})
-    total = len(matched)
-    resp = {"total": total, "exact": total if mode == "and" else 0,
-            "mode": mode, "page": page, "size": size, "q": q, "items": items}
-    suggest(resp, query, rows, name_of,
-             matched[0]["tier"] if matched else 0)
+    resp = listing(q, page, size, len(matched), mode, items)
+    suggest(resp, query, rows, name_of, matched[0]["tier"] if matched else 0)
     return P.done(resp)
 
 
 def item(params: dict) -> dict:
-    try:
-        iid = int((params.get("id") or ["0"])[0])
-    except ValueError:
-        return {"error": "bad id"}
-    from urllib.parse import quote as _q
-    rows = _rows()
-    r = next((x for x in rows if x["id"] == iid), None)
-    if r is None:
-        return {"error": "not found"}
+    r, error = row_by_id(_rows, params)
+    if error:
+        return error
     images = []
     folder = r["folder"] or ""
     if folder and Path(folder).is_dir():
@@ -179,7 +160,7 @@ def item(params: dict) -> dict:
                             if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
         except OSError:
             images = []
-    r["images"] = ["/cimg?path=" + _q(i) for i in images]
+    r["images"] = ["/cimg?path=" + quote(i) for i in images]
     r["image_paths"] = images
     if r.get("thumb_override") and not Path(r["thumb_override"]).is_file():
         r["thumb_override"] = None   # file vanished since the choice
@@ -199,7 +180,7 @@ def item(params: dict) -> dict:
     return r
 
 
-def tag(params: dict, body: dict) -> dict:
+def tag(body: dict) -> dict:
     """Add or remove a tag on one collection item (human curation)."""
     try:
         iid = int(body.get("id") or 0)
@@ -227,3 +208,36 @@ def tag(params: dict, body: dict) -> dict:
     conn.commit()
     conn.close()
     return {"ok": True, "tags": tags}
+
+
+def set_thumb(body: dict) -> tuple:
+    """Choose which of a purchase's own images the page shows (an empty
+    `image` goes back to the crawler's first one) -> (answer, HTTP status).
+    The image must be a file inside that purchase's folder."""
+    try:
+        iid = int(body.get("id") or 0)
+    except (TypeError, ValueError):
+        return {"error": "bad id"}, 400
+    image = (body.get("image") or "").strip()
+    conn = db.connect(config.DB_PATH)
+    try:
+        row = conn.execute("SELECT folder FROM collection WHERE id=?", (iid,)).fetchone()
+        if row is None:
+            return {"error": "not found"}, 404
+        stored = None
+        if image:
+            try:
+                target = Path(image).resolve()
+            except OSError:
+                return {"error": "bad path"}, 400
+            if (not jailed(target, Path(row["folder"]))
+                    or target.suffix.lower() not in IMAGE_EXTS
+                    or not target.is_file()):
+                return {"error": "image not in this asset's folder"}, 400
+            # the RESOLVED path: a relative string was stored as sent
+            stored = str(target)
+        conn.execute("UPDATE collection SET thumb_override=? WHERE id=?", (stored, iid))
+        conn.commit()
+        return {"ok": True, "thumb": stored}, 200
+    finally:
+        conn.close()

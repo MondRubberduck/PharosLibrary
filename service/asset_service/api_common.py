@@ -1,6 +1,7 @@
 """What every list endpoint shares: the request's parameters with honest
 feedback, the one AND-first word matcher, the related-word clusters and
-the "did you mean" hint. No registry access: rows in, matches out.
+the "did you mean" hint; and what the table-backed sections share: the
+row loader, the lookup by id and the envelope of a list answer.
 
 Word matching itself lives in textmatch.py: ONE implementation for the
 importers, the HTTP endpoints and the MCP tools (it used to exist five
@@ -11,7 +12,10 @@ times with different rules -- 'benches' found nothing in a library with
 from __future__ import annotations
 
 import difflib
+import json
+import sqlite3
 
+from asset_service import config, db
 from asset_service import textmatch as tm
 
 
@@ -129,7 +133,7 @@ def related_words(query, clusters) -> set:
 
 
 def match_rows(rows, query, name_of, context_of, clusters=(),
-                glued: bool = False) -> tuple:
+               glued: bool = False, extra_of=None) -> tuple:
     """The one AND-first matcher behind every list endpoint.
 
     Returns (matched, mode): entries {'r', 'tier', 'score', '_hits'}.
@@ -140,19 +144,23 @@ def match_rows(rows, query, name_of, context_of, clusters=(),
                 fallback hits alphabetically)
       tier 3    related-cluster rows -- served only when no query word
                 matches anything at all
-    No query word -> every row, tier 0, minus '-word' exclusions."""
+    No query word -> every row, tier 0, minus '-word' exclusions.
+    `extra_of`: a row's second word set (the owner's tags on its pack),
+    which matches like context but never as a name."""
+    extra = extra_of or (lambda r: frozenset())
     if not query:
         return [{"r": r, "tier": 0, "score": 0, "_hits": []} for r in rows
                 if not (query.exclude and tm.excluded(
-                    query, name_of(r), context_of(r)))], "and"
+                    query, name_of(r), context_of(r), extra(r)))], "and"
     related = related_words(query, clusters)
     matched, partial, adjacent = [], [], []
     for r in rows:
         name = name_of(r)
         ctx = context_of(r)
-        if tm.excluded(query, name, ctx):
+        more = extra(r)
+        if tm.excluded(query, name, ctx, more):
             continue
-        hits = tm.hits(query, name, ctx, glued=glued)
+        hits = tm.hits(query, name, ctx, more, glued=glued)
         if all(hits):
             matched.append({"r": r, "tier": tm.tier(hits),
                             "score": sum(hits) + tm.bonus(query, name),
@@ -192,3 +200,48 @@ def row_context(r: dict) -> set:
     meta = r.get("meta") or {}
     return tm.searchable(r.get("taglist") if "taglist" in r else r.get("tags"),
                          meta.get("themes"), meta.get("stems"))
+
+
+def table_rows(table: str, order: str, json_columns=("tags", "meta")) -> list:
+    """Every row of a section's table as a dict, in `order`, the named
+    JSON columns decoded ([] where one is empty or damaged). [] while the
+    importer has not created the table."""
+    conn = db.connect(config.DB_PATH)
+    try:
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY {order}")]
+    except sqlite3.OperationalError:
+        rows = []
+    finally:
+        conn.close()
+    for r in rows:
+        for key in json_columns:
+            try:
+                r[key] = json.loads(r.get(key) or "[]")
+            except (ValueError, TypeError):
+                r[key] = []
+    return rows
+
+
+def row_by_id(load_rows, params: dict) -> tuple:
+    """(row, None) for ?id=<n>, or (None, the error answer): 'bad id' for
+    an id that is no number, 'not found' for one no row has."""
+    try:
+        wanted = int((params.get("id") or ["0"])[0])
+    except ValueError:
+        return None, {"error": "bad id"}
+    row = next((r for r in load_rows() if r["id"] == wanted), None)
+    return (row, None) if row is not None else (None, {"error": "not found"})
+
+
+def page_of(matched: list, page: int, size: int) -> list:
+    return matched[(page - 1) * size:page * size]
+
+
+def listing(q: str, page: int, size: int, total: int, mode: str, items: list,
+            key: str = "items", exact=None, **extra) -> dict:
+    """The envelope of every list answer. `exact`: how many rows match
+    every query word (all of them unless the answer is an OR fallback)."""
+    if exact is None:
+        exact = total if mode == "and" else 0
+    return {"total": total, "exact": exact, "mode": mode, "page": page,
+            "size": size, "q": q, **extra, key: items}

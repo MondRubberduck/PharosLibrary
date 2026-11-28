@@ -13,7 +13,7 @@ from urllib.parse import quote as url_quote
 
 from asset_service import api_collection, api_library, config, db, served_files, library_map, sheets
 from asset_service import textmatch as tm
-from asset_service.api_common import Params, parse_query, suggest
+from asset_service.api_common import Params, listing, match_rows, page_of, parse_query, suggest
 
 
 _EMPTY_RECIPE = {"slots": [], "primary": {}, "resolved": False,
@@ -418,9 +418,7 @@ def search(params: dict) -> dict:
     query = parse_query(q_raw, P)
     if query.empty:
         # every token was dropped -- match nothing, never the whole library
-        return P.done({"total": 0, "exact": 0, "mode": "and", "page": page,
-                       "size": size, "q": q,
-                       "root": config.LIBRARY_ROOT.as_posix(), "items": []})
+        return P.done(listing(q, page, size, 0, "and", [], root=config.LIBRARY_ROOT.as_posix()))
 
     # a dimension/height/triangle filter is a MEASUREMENT query: rows
     # without that measurement must be EXCLUDED, never silently passed
@@ -443,19 +441,23 @@ def search(params: dict) -> dict:
         themes = {P.pick("theme", t, have) for t in theme.split(",")
                   if t.strip()}
 
+    # what a model is matched on: its name (and its object's own name),
+    # its tags, stems and themes, and the owner's tags on its pack
+    name_of = lambda r: r.get("_mname") or r["name"] or ""                    # noqa: E731
+    ctx_of = lambda r: tm.searchable(r["tags"], r["meta"].get("stems"),       # noqa: E731
+                                     r["meta"].get("themes"))
+    extra_of = lambda r: tm.searchable(                                       # noqa: E731
+        r["meta"].get("ctx"), r["_ptag"]["words"] if r.get("_ptag") else ())
+
     def words_match(r) -> bool:
         """Every query word matches (and no '-word' excludes) -- for rows a
         filter removed before the words were checked."""
-        meta, pt = r["meta"], r.get("_ptag")
-        name = r.get("_mname") or r["name"] or ""
-        ctx = tm.searchable(r["tags"], meta.get("stems"), meta.get("themes"))
-        extra = tm.searchable(meta.get("ctx"), pt["words"] if pt else ())
+        name, ctx, extra = name_of(r), ctx_of(r), extra_of(r)
         if tm.excluded(query, name, ctx, extra):
             return False
         return not query or all(tm.hits(query, name, ctx, extra))
 
-    matched = []        # every query word matches
-    partial = []        # only some do: served as OR fallback
+    passed = []         # through every filter: the words decide
     filtered = []       # removed by a filter: told about when nothing is left
     unknown = []        # a measurement filter cannot judge them (unmeasured)
     for r in rows:
@@ -468,7 +470,6 @@ def search(params: dict) -> dict:
             or (themes and not themes & set(meta.get("themes") or []))
             or (want_styles and not (pt and all(s in pt["styles"]
                                                 for s in want_styles))))
-        ptw = pt["words"] if pt else ()
         if not out and only_tex and not r["texture_count"]:
             out = True
         if not out and want_folder:
@@ -516,33 +517,18 @@ def search(params: dict) -> dict:
         if out or unmeasured_row:
             (filtered if out else unknown).append(r)
             continue
-        name = r.get("_mname") or r["name"] or ""
-        if not query:
-            if not (query.exclude and tm.excluded(
-                    query, name, tm.searchable(r["tags"], meta.get("stems"),
-                                               meta.get("themes")),
-                    tm.searchable(meta.get("ctx"), ptw))):
-                matched.append({"r": r, "tier": 0, "score": 0, "_hits": []})
-            continue
-        ctx = tm.searchable(r["tags"], meta.get("stems"), meta.get("themes"))
-        extra = tm.searchable(meta.get("ctx"), ptw)
-        if tm.excluded(query, name, ctx, extra):
-            continue
-        hits = tm.hits(query, name, ctx, extra)
-        if all(hits):
-            matched.append({"r": r, "tier": tm.tier(hits),
-                            "score": sum(hits) + tm.bonus(query, name),
-                            "_hits": hits})
-        elif any(hits):
-            partial.append({"r": r, "tier": 3, "score": sum(hits),
-                            "_hits": hits})
+        passed.append(r)
+    # every query word, or (mode 'or-fallback') the rows that hit SOME
+    # word, ranked by word rarity: the query was a list, not a phrase
+    # ("lamp sign hydrant")
+    matched, mode = match_rows(passed, query, name_of, ctx_of, extra_of=extra_of)
+    partial = mode != "and"
 
     # the unmeasured rows that MATCH: counting every unmeasured row of the
     # library reported hidden rows that had nothing to do with the query
     unmeasured = sum(1 for r in unknown if words_match(r))
 
-    mode = "and"
-    if query and not matched and filtered:
+    if query and (partial or not matched) and filtered:
         # the words match, the filters removed it: a silent switch to the
         # partial matches below once put sci-fi chairs into a medieval room
         n_out = sum(1 for r in filtered if words_match(r))
@@ -555,12 +541,6 @@ def search(params: dict) -> dict:
                    f"filters ({used}); "
                    + ("the items below match only SOME words"
                       if partial else "nothing passes them"))
-    if query and not matched and partial:
-        # AND found nothing: the query was a list, not a phrase ("lamp sign
-        # hydrant"). Serve rows that hit SOME word, ranked by word rarity.
-        matched = partial
-        tm.rarity_rank(matched, query)
-        mode = "or-fallback"
 
     # max_dim = largest first (the 0.x meaning), -max_dim = smallest first;
     # triangles = fewest first, -triangles = most first. A sort orders the
@@ -585,21 +565,18 @@ def search(params: dict) -> dict:
         _spread_packs(matched)
     # (an OR fallback keeps its rarity order)
 
-    total = len(matched)
-    exact = total if mode == "and" else 0
-    lo = (page - 1) * size
-    window = matched[lo:lo + size]
+    window = page_of(matched, page, size)
     not_returned = []
     if detail:
         items, not_returned = _full_items(
             [(e["r"], e["tier"]) for e in window], P)
     else:
         items = [_mesh_item(e["r"], e["tier"]) for e in window]
-    resp = {"total": total, "exact": exact, "mode": mode,
-            "page": page, "size": size, "q": q,
-            # a model's file is root + "/" + key (a container key minus
-            # its last '#object'; a key outside the library is absolute)
-            "root": config.LIBRARY_ROOT.as_posix(), "items": items}
+    total = len(matched)
+    resp = listing(q, page, size, total, mode, items,
+                   # a model's file is root + "/" + key (a container key minus
+                   # its last '#object'; a key outside the library is absolute)
+                   root=config.LIBRARY_ROOT.as_posix())
     if not_returned:
         resp["not_returned"] = not_returned
     if query and page == 1 and not pack:
@@ -614,8 +591,7 @@ def search(params: dict) -> dict:
             by_pack[e["r"]["pack"]] = by_pack.get(e["r"]["pack"], 0) + 1
         resp["packs"] = [{"pack": k, "n": v} for k, v in sorted(
             by_pack.items(), key=lambda kv: (-kv[1], kv[0] or ""))[:10]]
-    suggest(resp, query, rows, lambda r: r["name"] or "",
-             matched[0]["tier"] if matched else 0)
+    suggest(resp, query, rows, lambda r: r["name"] or "", matched[0]["tier"] if matched else 0)
     if dim_filter or h_filter or tri_filter or want_pivot or want_units:
         # disclose the hidden set: rows excluded because no measurement
         # exists (the agent should know it is filtering over measured

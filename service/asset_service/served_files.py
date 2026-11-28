@@ -15,9 +15,7 @@ from asset_service import config, library_map
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}     # what a page can show
 
 
-AUDIO_PLAYABLE = {".wav", ".ogg", ".mp3", ".flac", ".m4a"}
-
-
+# the sounds /audiofile hands the page's player, with their content type
 AUDIO_CTYPE = {".wav": "audio/wav", ".ogg": "audio/ogg", ".mp3": "audio/mpeg",
                ".flac": "audio/flac", ".m4a": "audio/mp4",
                ".aif": "audio/aiff", ".aiff": "audio/aiff"}
@@ -36,20 +34,21 @@ RESOURCE_EXTS = TEXTURE_EXTS | {".avif", ".mtl", ".bin"}   # what /res/ hands th
 
 
 def foreign_share(p: Path, extra=()) -> bool:
-    """A UNC path on a share none of the roots lives on (`extra`: a
-    section folder the config may put on a share of its own). Resolving it
-    would open the share: a web page's <img> can carry such a path, and an
-    SMB connection hands out credentials. Refused before resolve()."""
+    """A UNC path on a share neither the library nor one of `extra` (a
+    section folder the config may put on a share of its own) lives on.
+    Resolving it would open the share: a web page's <img> can carry such a
+    path, and an SMB connection hands out credentials. Refused before
+    resolve()."""
     drive = p.drive
     if not drive.startswith(("\\\\", "//")):
         return False
     return not any(Path(root).drive.lower() == drive.lower()
-                   for root in (*(config.LIBRARY_ROOT,), *extra))
+                   for root in (config.LIBRARY_ROOT, *extra))
 
 
 def safe_asset_file(path_str: str, allowed: set) -> Optional[Path]:
-    """Resolve a path (absolute or canonical-root-relative) and verify it is
-    an existing file under a canonical root with an allowed extension."""
+    """A path (absolute, or relative to the library) as an existing file
+    inside the library with an allowed extension; None for anything else."""
     p = Path(path_str)
     if foreign_share(p):
         return None
@@ -59,17 +58,21 @@ def safe_asset_file(path_str: str, allowed: set) -> Optional[Path]:
         p = p.resolve()
     except OSError:
         return None
-    if p.suffix.lower() not in allowed:
-        return None
-    for root in (config.LIBRARY_ROOT,):
-        try:
-            p.relative_to(root.resolve())
-            break
-        except ValueError:
-            continue
-    else:
+    if p.suffix.lower() not in allowed or not jailed(p, config.LIBRARY_ROOT):
         return None
     return p if p.is_file() else None
+
+
+def _inside(path: Path, root, allowed) -> Optional[Path]:
+    """`path` as an existing file inside `root` with an allowed extension
+    (a share `root` is not on is never opened); None for anything else."""
+    try:
+        p = None if foreign_share(path, (root,)) else path.resolve()
+    except OSError:
+        return None
+    if p is None or p.suffix.lower() not in allowed or not jailed(p, root) or not p.is_file():
+        return None
+    return p
 
 
 def texture_image(path_str: str) -> Optional[Path]:
@@ -79,18 +82,21 @@ def texture_image(path_str: str) -> Optional[Path]:
     route served that folder alone before 1.0.3. Never another file, and
     never a network share the textures folder is not on."""
     t = safe_asset_file(path_str, IMAGE_EXTS)
-    if t is not None:
-        return t
-    p, root = Path(path_str), Path(config.TEX_ROOT)
-    if not p.is_absolute() or foreign_share(p, (root,)):
-        return None
-    try:
-        p = p.resolve()
-    except OSError:
-        return None
-    if p.suffix.lower() in IMAGE_EXTS and jailed(p, root) and p.is_file():
-        return p
-    return None
+    if t is None and Path(path_str).is_absolute():
+        t = _inside(Path(path_str), Path(config.TEX_ROOT), IMAGE_EXTS)
+    return t
+
+
+def collection_image(path_str: str) -> Optional[Path]:
+    """A product image for /cimg: inside the purchases folder."""
+    return _inside(Path(path_str), config.COLLECTION_ROOT, IMAGE_EXTS)
+
+
+def audio_file(path_str: str) -> Optional[Path]:
+    """A sound for /audiofile: inside the audio folder (the pages send
+    paths relative to it)."""
+    p = Path(path_str)
+    return _inside(p if p.is_absolute() else config.AUDIO_ROOT / p, config.AUDIO_ROOT, AUDIO_CTYPE)
 
 
 def jailed(t, root) -> bool:
@@ -194,15 +200,11 @@ def resource_by_name(rel: str) -> Optional[Path]:
     return None
 
 
-def lib_rel(path: str) -> str:
+def lib_rel(path: str, root=None) -> str:
     """Library-relative spelling of a file path (forward slashes); the
-    normalised absolute path for a file outside every library root. The
-    registry holds three spellings of one root ('D:/Lib\\\\x', 'D:\\\\Lib\\\\x',
-    'D:/Lib/x'), so nothing may compare raw paths."""
+    normalised absolute path for a file outside the library. The registry
+    holds three spellings of one root ('D:/Lib\\\\x', 'D:\\\\Lib\\\\x', 'D:/Lib/x'),
+    so nothing may compare raw paths."""
     p = (path or "").replace("\\", "/")
-    low = p.lower()
-    for root in (config.LIBRARY_ROOT,):
-        base = root.as_posix().rstrip("/") + "/"
-        if low.startswith(base.lower()):
-            return p[len(base):]
-    return p
+    base = Path(root or config.LIBRARY_ROOT).as_posix().rstrip("/") + "/"
+    return p[len(base):] if p.lower().startswith(base.lower()) else p
