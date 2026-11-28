@@ -23,9 +23,9 @@ from pathlib import Path
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from asset_service import config
+from asset_service import kinds
 from asset_service import textmatch as tm
 
-IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 COLLECTION_DDL = """
 CREATE TABLE IF NOT EXISTS collection (
@@ -239,9 +239,6 @@ def import_collection(db_path: str | Path, csv_path=None) -> int:
                     except ValueError:
                         continue
 
-        def _kebab(x):
-            return re.sub(r"[^a-z0-9]+", "-", (x or "").lower()).strip("-")
-
         consumed_folders = set()
         n = 0
         for r in rows:
@@ -255,7 +252,7 @@ def import_collection(db_path: str | Path, csv_path=None) -> int:
             img_count = 0
             if folder and Path(folder).is_dir():
                 images = sorted(p for p in Path(folder).iterdir()
-                                if p.is_file() and p.suffix.lower() in IMG_EXTS)
+                                if p.is_file() and p.suffix.lower() in kinds.WEB_IMAGE)
                 img_count = len(images)
                 if images:
                     first_image = images[0].as_posix()
@@ -267,10 +264,10 @@ def import_collection(db_path: str | Path, csv_path=None) -> int:
                 + _tokens(cat) + _tokens(sub) + _tokens(group)
                 + _tokens(r.get("Service") or "") + _tokens(store)
                 + _tokens(r.get("Seller / Author") or "")))
-            facets = {"store": _kebab(store), "service": _kebab(r.get("Service")),
-                      "group": _kebab(group), "cat": _kebab(cat),
-                      "sub": _kebab(sub),
-                      "seller": _kebab(r.get("Seller / Author"))}
+            facets = {"store": tm.kebab(store), "service": tm.kebab(r.get("Service")),
+                      "group": tm.kebab(group), "cat": tm.kebab(cat),
+                      "sub": tm.kebab(sub),
+                      "seller": tm.kebab(r.get("Seller / Author"))}
             meta = json.dumps({"stems": stems, "themes": themes,
                                "facets": facets}, ensure_ascii=False)
 
@@ -304,7 +301,7 @@ def import_collection(db_path: str | Path, csv_path=None) -> int:
             # server falls back to the first image while it is missing.
             if thumb_override and not (
                     Path(thumb_override).is_absolute()
-                    and Path(thumb_override).suffix.lower() in IMG_EXTS):
+                    and Path(thumb_override).suffix.lower() in kinds.WEB_IMAGE):
                 thumb_override = None
 
             if old is not None:

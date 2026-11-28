@@ -17,13 +17,7 @@ def stats() -> dict:
     conn = db.connect(config.DB_PATH)
     stats = db.db_stats(conn)
     stats["registry"] = str(config.DB_PATH)     # doctor tells two servers apart by it
-    sections = {}
-    for tbl in ("meshes", "textures", "audio", "collection"):
-        try:
-            sections[tbl] = conn.execute(
-                f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
-        except sqlite3.OperationalError:
-            sections[tbl] = 0      # table not created yet (importer skipped)
+    sections = {tbl: stats[tbl] for tbl in ("meshes", "textures", "audio", "collection")}
     try:
         # clips were the one section missing here: an agent reading the
         # live totals saw no animation at all

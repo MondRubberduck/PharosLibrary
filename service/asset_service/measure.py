@@ -47,7 +47,6 @@ _TIME_MODES = {0: 30.0, 1: 120.0, 2: 100.0, 3: 60.0, 4: 50.0, 5: 48.0, 6: 30.0,
 _UNITS = ((1.0, "cm"), (100.0, "m"), (2.54, "in"), (0.1, "mm"), (30.48, "ft"),
           (10.0, "dm"), (1000.0, "km"), (91.44, "yd"))
 MEASURED_EXTS = frozenset(kinds.MODEL_SCAN | {".bvh"})
-_LOD_RE = re.compile(r"(?:^|[^a-z0-9])lod[ _-]?(\d{1,2})(?![0-9])", re.I)
 _COLLISION_RE = re.compile(r"^(?:ucx|ubx|ucp|usp)[_\-]", re.I)
 _VARIANT_RE = re.compile(r"(?:[ _\-]?\d{1,3}[a-z]?|[ _\-](?:v(?:ar)?\d{1,3}|[a-z]))$", re.I)
 _GENERIC_DIRS = frozenset((
@@ -121,9 +120,9 @@ def pivot_class(lo, hi, up: int) -> str | None:
 def name_facts(stem: str) -> dict:
     """LOD level and group, collision hull, variant group from a file or
     object name."""
-    m = _LOD_RE.search(stem)
+    m = kinds.LOD_RE.search(stem)
     lod_level = int(m.group(1)) if m else None
-    base = _LOD_RE.sub("", stem).strip(" _-") if m else stem
+    base = kinds.LOD_RE.sub("", stem).strip(" _-") if m else stem
     variant = _VARIANT_RE.sub("", base).strip(" _-") or base
     return {"lod_level": lod_level,
             "lod_group": base.lower() if m else None,

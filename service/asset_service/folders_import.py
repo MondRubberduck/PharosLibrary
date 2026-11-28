@@ -19,6 +19,7 @@ from collections import Counter
 from pathlib import Path
 
 from asset_service import config, library_map
+from asset_service.keys import lib_rel
 
 FOLDERS_DDL = """
 CREATE TABLE IF NOT EXISTS folders (
@@ -87,12 +88,6 @@ def _prefabs(root: Path, folder: str) -> int:
     return n
 
 
-def _lib_rel(root: Path, path: str) -> str:
-    p = (path or "").replace("\\", "/")
-    r = root.as_posix().rstrip("/") + "/"
-    return p[len(r):] if p.lower().startswith(r.lower()) else p
-
-
 def build(db_path, root, rows=None) -> int:
     """(Re)build `folders` for every row of the map. Returns the count."""
     root = Path(root)
@@ -126,7 +121,7 @@ def build(db_path, root, rows=None) -> int:
         if mcols:
             fcol = "facts" if "facts" in mcols else "NULL"
             for r in conn.execute(f"SELECT fbx, pack, name, {fcol} AS facts FROM meshes"):
-                node = node_of(_lib_rel(root, r["fbx"]))
+                node = node_of(lib_rel(r["fbx"], root))
                 if not node:
                     continue
                 b = bucket(node)
@@ -157,7 +152,7 @@ def build(db_path, root, rows=None) -> int:
                     bucket(node)["clips"] += 1
         if table_cols("textures"):
             for r in conn.execute("SELECT folder FROM textures"):
-                node = node_of(_lib_rel(root, r["folder"]))
+                node = node_of(lib_rel(r["folder"], root))
                 if node:
                     bucket(node)["textures"] += 1
         if table_cols("audio"):
@@ -170,7 +165,7 @@ def build(db_path, root, rows=None) -> int:
             for r in conn.execute("SELECT rel FROM audio"):
                 p = (r["rel"] or "").replace("\\", "/")
                 if re.match(r"^([A-Za-z]:)?/", p):
-                    lib = _lib_rel(root, p)
+                    lib = lib_rel(p, root)
                 else:
                     lib = f"{asec}/{p}" if asec else p
                 node = node_of(lib)

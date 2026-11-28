@@ -520,3 +520,16 @@ def did_you_mean(query: Query, vocabulary, missing_only=None) -> dict:
         if near:
             out[w] = near
     return out
+
+
+def pretty(stem: str, fallback=None) -> str:
+    """A file or folder name as a readable one: camelCase and underscores
+    become words, the first letter upper-case ('swordSlash_02' -> 'Sword
+    Slash 02'). `fallback` (default: the input) when nothing is left."""
+    out = " ".join(re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", stem).replace("_", " ").split())
+    return out[:1].upper() + out[1:] if out else (stem if fallback is None else fallback)
+
+
+def kebab(text) -> str:
+    """'Sci-Fi & Space' -> 'sci-fi-space': the facet spelling of a word."""
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")

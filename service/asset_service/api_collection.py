@@ -9,10 +9,10 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from asset_service import config, db
+from asset_service import config, db, kinds
 from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query, row_by_id,
                                       row_context, suggest, table_rows)
-from asset_service.served_files import IMAGE_EXTS, jailed
+from asset_service.served_files import jailed
 
 
 def _thumb_path(r):
@@ -157,7 +157,7 @@ def item(params: dict) -> dict:
     if folder and Path(folder).is_dir():
         try:
             images = sorted(p.as_posix() for p in Path(folder).iterdir()
-                            if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
+                            if p.is_file() and p.suffix.lower() in kinds.WEB_IMAGE)
         except OSError:
             images = []
     r["images"] = ["/cimg?path=" + quote(i) for i in images]
@@ -231,7 +231,7 @@ def set_thumb(body: dict) -> tuple:
             except OSError:
                 return {"error": "bad path"}, 400
             if (not jailed(target, Path(row["folder"]))
-                    or target.suffix.lower() not in IMAGE_EXTS
+                    or target.suffix.lower() not in kinds.WEB_IMAGE
                     or not target.is_file()):
                 return {"error": "image not in this asset's folder"}, 400
             # the RESOLVED path: a relative string was stored as sent

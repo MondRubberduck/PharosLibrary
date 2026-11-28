@@ -1,7 +1,7 @@
 """Which files of the library the server hands out, and how it finds
 them: the jail every file route goes through (inside the library, never a
-network share), the texture a model names by a path that is not there,
-and the library-relative spelling of a path.
+network share), and the texture a model names by a path that is not
+there.
 """
 
 from __future__ import annotations
@@ -10,9 +10,9 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from asset_service import config, library_map
+from asset_service import config, kinds, library_map
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}     # what a page can show
+IMAGE_EXTS = kinds.WEB_IMAGE
 
 
 # the sounds /audiofile hands the page's player, with their content type
@@ -199,12 +199,3 @@ def resource_by_name(rel: str) -> Optional[Path]:
                 return best
     return None
 
-
-def lib_rel(path: str, root=None) -> str:
-    """Library-relative spelling of a file path (forward slashes); the
-    normalised absolute path for a file outside the library. The registry
-    holds three spellings of one root ('D:/Lib\\\\x', 'D:\\\\Lib\\\\x', 'D:/Lib/x'),
-    so nothing may compare raw paths."""
-    p = (path or "").replace("\\", "/")
-    base = Path(root or config.LIBRARY_ROOT).as_posix().rstrip("/") + "/"
-    return p[len(base):] if p.lower().startswith(base.lower()) else p

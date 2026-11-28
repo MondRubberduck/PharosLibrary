@@ -580,10 +580,7 @@ def _context(e: dict, pack: str, mats) -> tuple:
 
 
 def _pretty(stem: str) -> str:
-    s = re.sub(r"^(SM_|SK_|S_|KB3D_[A-Z]{3}_)", "", stem)
-    parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s).replace("_", " ").split()
-    out = " ".join(p for p in parts if p)
-    return out[:1].upper() + out[1:] if out else stem
+    return tm.pretty(re.sub(r"^(SM_|SK_|S_|KB3D_[A-Z]{3}_)", "", stem), stem)
 
 
 def _record(e: dict, recipe: dict, bbox_min, bbox_max,

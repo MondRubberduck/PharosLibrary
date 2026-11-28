@@ -209,12 +209,9 @@ def run(db_path: str, force: bool = False) -> dict:
     failed = False
     if sig == served and not force and not scanned:
         conn = db.connect(db_path)
-        for tbl in ("collection", "textures", "audio", "meshes"):
-            try:
-                counts[tbl] = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
-            except sqlite3.OperationalError:
-                counts[tbl] = 0
+        have = db.db_stats(conn)
         conn.close()
+        counts.update({tbl: have[tbl] for tbl in counts})
         print("registry up to date -- importers skipped (no folder, index, map or "
               "config changed since the last start; python pharos.py serve --rebuild "
               "scans and imports everything again)", flush=True)

@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote as url_quote
 
-from asset_service import api_collection, api_library, config, db, served_files, library_map, sheets
+from asset_service import api_collection, api_library, config, db, keys, library_map, sheets
+from asset_service.kinds import CARD_RE, COLLIDER_RE, LOD_RE
 from asset_service import textmatch as tm
 from asset_service.api_common import Params, listing, match_rows, page_of, parse_query, suggest
 
@@ -20,25 +21,10 @@ _EMPTY_RECIPE = {"slots": [], "primary": {}, "resolved": False,
                  "primary_slot": None}
 
 
-# what matching and a list item need; the heavy JSON columns (recipe,
-# materials: ~40 MB on a 12k-mesh library) are read only for the rows that
-# are actually returned
-# 'SM_Crate_LOD1', 'Tree LOD2'; 'UCX_Wall', 'Rock_Collision'; 'Rock_col'
-_LOD_RE = re.compile(r"(?:^|[^a-z0-9])lod[ _-]?(\d{1,2})(?![0-9])", re.I)
-
-
-_COLLIDER_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:ucx|ubx|ucp|usp|collider|collision)(?:[^a-z0-9]|$)",
-    re.I)
-
-
-# a bare 'col' only as a separate word of the RAW name: the prettified
-# name splits camelCase, and a model named 'PaperCol' became a collider
+# a bare 'col' counts as a collider only as a separate word of the RAW
+# name: the prettified name splits camelCase, and a model named 'PaperCol'
+# became a collider ('Rock_col' is one)
 _COL_RE = re.compile(r"(?:^|[_.\s-])col(?:[_.\s-]|\d|$)", re.I)
-
-
-# an advertising billboard is a real 3D model; an impostor is a stand-in
-_CARD_RE = re.compile(r"impost[eo]r", re.I)
 
 
 def _mesh_flags(r: dict) -> None:
@@ -48,18 +34,21 @@ def _mesh_flags(r: dict) -> None:
     the box."""
     text = f"{r.get('name') or ''} {r.get('object_name') or ''}"
     raw = r.get("object_name") or Path(r.get("fbx") or "").stem
-    m = _LOD_RE.search(text)
+    m = LOD_RE.search(text)
     r["_lod"] = int(m.group(1)) if m else 0
     # the same model without its LOD word: a LOD1 is a lower copy only
     # where its pack also holds the full one (_mesh_light_rows checks)
-    r["_base"] = _LOD_RE.sub(" ", r.get("name") or "").strip().lower()
-    r["_collider"] = bool(_COLLIDER_RE.search(text) or _COL_RE.search(raw))
+    r["_base"] = LOD_RE.sub(" ", r.get("name") or "").strip().lower()
+    r["_collider"] = bool(COLLIDER_RE.search(text) or _COL_RE.search(raw))
     box = (r.get("bbox_x"), r.get("bbox_y"), r.get("bbox_z"))
-    r["_card"] = bool(_CARD_RE.search(text)) or (
+    r["_card"] = bool(CARD_RE.search(text)) or (
         r.get("triangles") is not None and r["triangles"] <= 12
         and None not in box and min(abs(b) for b in box) < 0.001)
 
 
+# what matching and a list item need; the heavy JSON columns (recipe,
+# materials: ~40 MB on a 12k-mesh library) are read only for the rows that
+# are actually returned
 _MESH_LIGHT = ("id,name,pack,source,kind,fbx,on_disk,triangles,bbox_x,"
                "bbox_y,bbox_z,max_dim,texture_count,tags,meta")
 
@@ -107,7 +96,7 @@ def _mesh_light_rows() -> list:
         obj = r.get("object_name")
         if obj and obj != r["name"]:
             r["_mname"] = f"{r['name']} {obj}"
-    _mesh_keys(rows)
+    keys.mesh_keys(rows)
     look = library_map.Lookup(api_library.tag_rows())
     for r in rows:
         r["_ptag"] = look(r["_file"])
@@ -125,7 +114,7 @@ def _mesh_light_rows() -> list:
         r["_lods"] = 0 if r["_lod"] else lods.get((r["pack"], r["_base"]), 0)
         # a flat quad is flagged `card` but only an impostor is ranked
         # down: the same rule marks real 2-triangle floors and wall planes
-        r["_junk"] = bool(r["_lod"] or r["_collider"] or _CARD_RE.search(
+        r["_junk"] = bool(r["_lod"] or r["_collider"] or CARD_RE.search(
             f"{r.get('name') or ''} {r.get('object_name') or ''}"))
     return rows
 
@@ -161,23 +150,6 @@ def _mesh_heavy(ids: list) -> dict:
         if not isinstance(h["recipe"], dict):
             h["recipe"] = dict(_EMPTY_RECIPE)
     return out
-
-
-def _mesh_keys(rows: list) -> None:
-    """Give every row its stable `key`: the library-relative file path,
-    plus '#<object name>' when that file holds more than one indexed
-    object (a .blend or a multi-object FBX). Ids are positional and change
-    at every import, and (pack, name) is ambiguous for some rows; this
-    pair is unique and survives rebuilds and a move of the library."""
-    count: dict = {}
-    for r in rows:
-        r["_file"] = served_files.lib_rel(r["fbx"])
-        k = r["_file"].lower()
-        count[k] = count.get(k, 0) + 1
-    for r in rows:
-        r["container"] = count[r["_file"].lower()] > 1
-        r["key"] = (r["_file"] + "#" + (r.get("object_name") or r["name"] or "")
-                    if r["container"] else r["_file"])
 
 
 def _mesh_item(r: dict, tier: int) -> dict:
@@ -711,7 +683,7 @@ def item(params: dict) -> dict:
             by_file.setdefault(r["_file"].lower(), []).append(r["key"])
     found, missing, candidates = [], [], {}
     for k in keys:
-        norm = served_files.lib_rel(k).lower()
+        norm = keys.lib_rel(k).lower()
         r = by_key.get(norm)
         if r is None:
             if norm in by_file:
@@ -809,7 +781,7 @@ def packs() -> dict:
         dirs = folders.get(m["pack"]) or set()
         styles, ptags = set(), []
         for d in dirs:
-            pt = look(served_files.lib_rel(d) + "/f")
+            pt = look(keys.lib_rel(d) + "/f")
             if pt:
                 styles.update(pt["styles"])
                 ptags += [x for x in pt["tags"] if x not in ptags]

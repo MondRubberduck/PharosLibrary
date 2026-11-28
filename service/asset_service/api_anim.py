@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Optional
 
-from asset_service import clips_import, config, db, served_files, skeleton
+from asset_service import clips_import, config, db, keys, skeleton
 from asset_service import textmatch as tm
 from asset_service.api_common import (Params, listing, match_rows, page_of, parse_query,
                                       related_words, suggest)
@@ -215,13 +215,13 @@ def _skeletons() -> dict:
     found = _stored_skeletons(rows, bodies, root)
     out = {}
     for folder, records in found.items():
-        pack = "pack::" + served_files.lib_rel(folder)
+        pack = "pack::" + keys.lib_rel(folder)
         out[pack] = [{"family": rec["family"], "bones": rec["bones"],
                       # a folder-per-clip layout lists hundreds of names
                       "subfolders": rec["subfolders"][:24],
                       "subfolders_total": len(rec["subfolders"]),
                       "clips": rec["clips"],
-                      "bodies": sorted({served_files.lib_rel(b) for b in rec["bodies"]})}
+                      "bodies": sorted({keys.lib_rel(b) for b in rec["bodies"]})}
                      for rec in records]
     return out
 
