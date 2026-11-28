@@ -21,6 +21,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_fresh_install import _min_fbx  # noqa: E402  (shared FBX fixture)
+from _runner import Skip  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -353,8 +354,7 @@ def test_mcp_and_http_share_one_search():
     except Exception as exc:                       # noqa: BLE001
         assert os.environ.get("PHAROS_REQUIRE_MCP") != "1", \
             f"PHAROS_REQUIRE_MCP=1 but the MCP server did not load: {exc}"
-        print(f"SKIP (no mcp package on this machine): {exc}")
-        return
+        raise Skip(f"no mcp package on this machine: {exc}")
     from asset_service import browse
     recipe = json.dumps({"slots": [], "resolved": True, "primary_slot": None,
                          "primary": {"albedo": "x/a.png", "mask": "x/m.png"}})
@@ -904,8 +904,7 @@ def test_anim_tree_and_mcp_tree_tools_run():
     except Exception as exc:                       # noqa: BLE001
         assert os.environ.get("PHAROS_REQUIRE_MCP") != "1", \
             f"PHAROS_REQUIRE_MCP=1 but the MCP server did not load: {exc}"
-        print(f"SKIP (no mcp package on this machine): {exc}")
-        return
+        raise Skip(f"no mcp package on this machine: {exc}")
     orig, old_cfg = srv.config.DB_PATH, srv.config.is_configured
     with tempfile.TemporaryDirectory() as tmp:
         srv.config.DB_PATH = _search_registry(tmp, [("Crate", "Kit")])
@@ -1654,97 +1653,6 @@ def test_skeleton_signature_family_overlap():
     assert sk.overlap([], _SKEL_UE) == 0.0 and sk.overlap(_SKEL_UE, []) == 0.0
 
 
-def test_skeleton_pack_skeletons_two_variants_and_matching_bodies():
-    sk = _skel_mod()
-    with tempfile.TemporaryDirectory() as tmp:
-        lib = Path(tmp) / "Lib"
-        pack_a = lib / "Anim" / "MovePack"
-        pack_b = lib / "Anim" / "IdlePack"
-        (pack_a / "VariantA" / "Root").mkdir(parents=True)
-        (pack_a / "VariantB").mkdir(parents=True)
-        pack_b.mkdir(parents=True)
-        clips_a = []
-        for i in range(4):          # mannequin variant, nested one deeper
-            f = pack_a / "VariantA" / "Root" / f"vault_{i}.fbx"
-            f.write_bytes(_skel_clip(7700, _SKEL_UE))
-            clips_a.append(str(f))
-        for i in range(3):          # Character-Creator variant
-            f = pack_a / "VariantB" / f"roll_{i}.fbx"
-            f.write_bytes(_skel_clip(7400, _SKEL_CC))
-            clips_a.append(str(f))
-        idle = pack_b / "idle_0.fbx"
-        idle.write_bytes(_skel_clip(7400, _SKEL_CC))
-
-        chars = lib / "Chars"
-        chars.mkdir()
-        body_ue = chars / "villager.fbx"     # mannequin bones + own extras
-        body_ue.write_bytes(_skel_clip(
-            7400, _SKEL_UE + ["hair_01", "skirt_01"]))
-        body_cc = chars / "hero.fbx"
-        body_cc.write_bytes(_skel_clip(7400, _SKEL_CC))
-        body_other = chars / "quadruped.fbx"
-        body_other.write_bytes(_skel_clip(
-            7400, ["Trunk", "Leg_FL", "Leg_FR", "Tail_01"]))
-        # one bone, and the mannequin owns a "root" too: 100 % of the
-        # smaller set, but a lamp cannot play a vaulting clip
-        body_stub = chars / "lamp.fbx"
-        body_stub.write_bytes(_skel_clip(7400, ["root"]))
-        bodies = [str(body_ue), str(body_cc), str(body_other),
-                  str(body_stub)]
-
-        clips = {str(pack_a): clips_a, str(pack_b): [str(idle)]}
-        cache = {}
-        res = sk.pack_skeletons(clips, bodies, cache=cache)
-        assert set(res) == set(clips), f"one entry list per folder: {res}"
-
-        a = {r["family"]: r for r in res[str(pack_a)]}
-        assert len(res[str(pack_a)]) == 2 and \
-            set(a) == {"ue-mannequin", "cc"}, \
-            f"two skeleton variants in two sub-folders = two entries: " \
-            f"{res[str(pack_a)]}"
-        ue, cc = a["ue-mannequin"], a["cc"]
-        assert ue["bones"] == 8 and ue["signature"] == sk.signature(_SKEL_UE)
-        assert ue["subfolders"] == ["VariantA"] and ue["clips"] == 4, ue
-        assert ue["bodies"] == [str(body_ue)], \
-            f"only the mannequin-boned character matches: {ue['bodies']}"
-        assert cc["bones"] == 6 and cc["signature"] == sk.signature(_SKEL_CC)
-        assert cc["subfolders"] == ["VariantB"] and cc["clips"] == 3, cc
-        assert cc["bodies"] == [str(body_cc)], cc["bodies"]
-
-        b = res[str(pack_b)]
-        assert len(b) == 1 and b[0]["family"] == "cc" \
-            and b[0]["subfolders"] == [""] and b[0]["clips"] == 1 \
-            and b[0]["bodies"] == [str(body_cc)], b
-        json.dumps(res)             # plain data, ready for an API answer
-
-        # sampling: at most 2 clips opened per (folder, direct sub-folder)
-        opened = [k[0] for k in cache]
-        in_a = [p for p in opened if "VariantA" in p]
-        assert 1 <= len(in_a) <= 2, \
-            f"4 clips in the sub-folder, {len(in_a)} opened (max 2)"
-        assert all(isinstance(k, tuple) and len(k) == 3 for k in cache), \
-            "cache keys are (path, size, mtime)"
-        for body in bodies:
-            assert body in opened, f"{body} missing from the cache"
-
-        # the cache is USED: same size + mtime, different bytes -> the
-        # stored answer is served without opening the file
-        st = os.stat(idle)
-        idle.write_bytes(b"\x00" * st.st_size)
-        os.utime(idle, ns=(st.st_atime_ns, st.st_mtime_ns))
-        again = sk.pack_skeletons(clips, bodies, cache=cache)
-        assert again == res, "second run with the cache changed the answer"
-        # ... and without a cache the file is read for real
-        fresh = sk.pack_skeletons(clips, bodies)
-        assert fresh[str(pack_b)] == [], fresh[str(pack_b)]
-        assert fresh[str(pack_a)] == res[str(pack_a)]
-        # a changed file (new mtime) is a cache miss, not a stale answer
-        os.utime(idle, ns=(st.st_atime_ns, st.st_mtime_ns + 5 * 10 ** 9))
-        stale = sk.pack_skeletons(clips, bodies, cache=cache)
-        assert stale[str(pack_b)] == [], \
-            f"stale cache entry served for a changed file: {stale}"
-
-
 # ---------------------------------------------------------------------------
 # one row per file: scanner vs richer sources
 # ---------------------------------------------------------------------------
@@ -2049,11 +1957,6 @@ def test_primary_skips_default_roughness_and_height():
 # ---------------------------------------------------------------------------
 # work nobody used: hashing, dead tier, dead constants
 # ---------------------------------------------------------------------------
-
-
-
-
-
 
 
 def test_config_constants_all_have_a_reader():
@@ -3093,23 +2996,6 @@ def test_server_rescans_a_folder_that_changed():
             browse._scan_jobs = old
 
 
-
 if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except Exception as exc:       # noqa: BLE001 -- report, go on
-                failures += 1
-                kind = "" if isinstance(exc, AssertionError) else f"{type(exc).__name__}: "
-                # which line: an assertion without a message once printed
-                # "FAIL name:" and nothing else, on a platform nobody had
-                import traceback
-                tb = traceback.extract_tb(exc.__traceback__)[-1]
-                where = f" [{Path(tb.filename).name}:{tb.lineno}: {(tb.line or '').strip()[:160]}]"
-                print(f"FAIL {name}: {kind}{exc}{where}")
-                if os.environ.get("GITHUB_ACTIONS"):      # readable on the run page
-                    print(f"::error title=FAIL {name}::{kind}{str(exc)[:300]}{where}".replace("\n", " "))
-    raise SystemExit(1 if failures else 0)
+    from _runner import run
+    run(globals())

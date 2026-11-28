@@ -50,20 +50,12 @@ MEASURED_EXTS = frozenset(kinds.MODEL_SCAN | {".bvh"})
 _LOD_RE = re.compile(r"(?:^|[^a-z0-9])lod[ _-]?(\d{1,2})(?![0-9])", re.I)
 _COLLISION_RE = re.compile(r"^(?:ucx|ubx|ucp|usp)[_\-]", re.I)
 _VARIANT_RE = re.compile(r"(?:[ _\-]?\d{1,3}[a-z]?|[ _\-](?:v(?:ar)?\d{1,3}|[a-z]))$", re.I)
-_ROOT_BONES = ("root", "hips", "pelvis", "hip", "cog", "reference", "armature",
-               "motion")
 _GENERIC_DIRS = frozenset((
     "fbx", "obj", "mesh", "meshes", "model", "models", "export", "exports",
     "source", "sources", "lod", "lods", "geometry", "geo", "3d", "files",
     "assets", "content", "textures", "materials", "sm", "sk", "static",
     "staticmesh", "staticmeshes", "skeletal", "data", "game", "generic",
     "low", "high", "lowpoly", "highpoly", "final", "new", "old", "v1", "v2"))
-_KEYS = ("rel", "ext", "bytes", "mtime_ns", "kind", "triangles", "vertices",
-         "bbox_min_m", "bbox_max_m", "bbox_m", "units", "unit_scale", "up_axis",
-         "pivot", "materials", "uv_layers", "skin", "bones", "bone_names",
-         "lod_level", "lod_group", "collision", "variant_group", "category_hint",
-         "clips", "has_mesh", "scale_suspect", "error", "measured_by",
-         "measured_at", "schema")
 
 
 # ----------------------------------------------------------------- helpers

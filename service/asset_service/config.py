@@ -20,10 +20,6 @@ if os.environ.get("PHAROS_CONFIG"):
     # the children this process starts (init, ingest, doctor) must read
     # the same file whatever their working directory
     os.environ["PHAROS_CONFIG"] = str(_CONFIG_FILE)
-if os.environ.get("PHAROS_CONFIG"):
-    # the children this process starts (init, ingest, doctor) must read
-    # the same file whatever their working directory
-    os.environ["PHAROS_CONFIG"] = str(_CONFIG_FILE)
 
 # Machine-neutral defaults: the roots start EMPTY and are filled by init
 # or by hand. Section names are just relative folder names — importers
@@ -60,10 +56,6 @@ _DEFAULTS = {
 }
 
 _NESTED = ("sections", "network", "dashboard")
-
-
-def _resolve(base: str, rel: str) -> str:
-    return str((Path(base) / rel).resolve()) if rel else ""
 
 
 def load() -> dict:

@@ -59,16 +59,6 @@ def vendor_of(folder: str):
     return (creators or markets or [None])[0]
 
 
-def _norm(p: str) -> str:
-    return (p or "").replace("\\", "/").lower()
-
-
-def _under(rel: str, folder: str) -> bool:
-    f = folder.lower()
-    r = rel.lower()
-    return r == f or r.startswith(f + "/")
-
-
 def _license_file(root: Path, folder: str):
     base = root / folder
     try:

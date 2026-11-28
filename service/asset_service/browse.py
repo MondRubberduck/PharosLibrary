@@ -198,12 +198,10 @@ ASSETS_PAGE = _load_tpl("assets.html")
 TEXTURES_PAGE = _load_tpl("textures.html")
 AUDIO_PAGE = _load_tpl("audio.html")
 TAGS_PAGE = _load_tpl("tags.html")
-THUMB_LIMIT = 8000
 PREVIEW_EXTS = {".fbx", ".bvh"}          # animation clips: played by the viewer, filmed by /batchrender
 VIEWER_EXTS = PREVIEW_EXTS | {".obj", ".glb", ".gltf"}    # what /file hands the 3D viewer
 TEXTURE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 RESOURCE_EXTS = TEXTURE_EXTS | {".avif", ".mtl", ".bin"}   # what /res/ hands the viewer next to a model
-PAGE_SIZE = 200            # pack-content page rows per request
 PREVIEW_DIR = config.PREVIEW_DIR   # rendered clip loops (webm)
 SETUP_PAGE = _load_tpl("setup.html")
 MODELS_PAGE = _load_tpl("models.html")
@@ -420,8 +418,6 @@ def api_stats() -> dict:
             "styles": [*library_map.MARKERS, "Neutral/Unclassified"]}
 
 
-
-
 def _tag_rows() -> dict:
     """The library map's rows; {} while it cannot be read (a search must
     not fail because a spreadsheet holds the file)."""
@@ -431,7 +427,7 @@ def _tag_rows() -> dict:
         return {}
 
 
-_survey_cache: dict = {"nodes": {}, "at": 0.0}
+_survey_cache: dict = {"nodes": {}}
 
 
 def _survey_nodes() -> dict:
@@ -441,9 +437,8 @@ def _survey_nodes() -> dict:
 
 def _sync_pack_tags() -> int:
     """Survey the library and give every folder a row in the map, so new
-    packs appear after an ingest (the 0.10 library_map.csv is carried over
+    packs appear after an ingest (a 0.10 pack_tags.csv is carried over
     once). Returns the number of rows added."""
-    import time
     if not config.is_configured():
         return 0        # setup mode: there is no library to survey yet
     try:
@@ -453,7 +448,6 @@ def _sync_pack_tags() -> int:
     if "error" in res:
         return 0
     _survey_cache["nodes"] = {n["folder"].lower(): n for n in res.get("nodes") or []}
-    _survey_cache["at"] = time.time()
     return res.get("map_added", 0)
 
 
@@ -668,9 +662,6 @@ def api_clips(params: dict) -> dict:
             "SELECT rel FROM clips WHERE folder = ? ORDER BY rel LIMIT 400", (folder,))]
     conn.close()
     return {"name": _pretty_folder(folder), "files": files}
-
-
-
 
 
 def _query(q_raw: str, P) -> "tm.Query":
@@ -1333,8 +1324,6 @@ def _mesh_flags(r: dict) -> None:
 
 _MESH_LIGHT = ("id,name,pack,source,kind,fbx,on_disk,triangles,bbox_x,"
                "bbox_y,bbox_z,max_dim,texture_count,tags,meta")
-_MESH_FACT_KEYS = ("pivot", "units", "up_axis", "scale_suspect", "skin", "bones",
-                   "category_hint", "lod_level", "lod_group", "variant_group")
 _MESH_HEAVY = ("id", "vertices", "submeshes", "materials", "recipe",
                "bbox_min_x", "bbox_min_y", "bbox_min_z",
                "bbox_max_x", "bbox_max_y", "bbox_max_z")
@@ -1796,8 +1785,6 @@ def api_meshes(params: dict) -> dict:
         if not out and not unmeasured_row and tri_filter:
             if r["triangles"] is None:        # unknown, never 0
                 unmeasured_row = True
-            elif r["triangles"] > max_tri:
-                out = True
         if out or unmeasured_row:
             (filtered if out else unknown).append(r)
             continue
@@ -2168,7 +2155,6 @@ def _clip_rows() -> list:
                     (section, len(section) + 1, section + "/")):
                 d = dict(r)
                 d["pack"] = "pack::" + (d["folder"] or "")
-                d["measured"] = True
                 rows.append(d)
         return rows
     finally:
@@ -2203,8 +2189,7 @@ def _stored_skeletons(rows: list, bodies: dict, root: Path) -> dict:
                          "bones": len(names), "signature": sig,
                          "subfolders": [], "clips": 0,
                          "bodies": [b for b, bn in body_names.items()
-                                    if skeleton.overlap(names, bn) >= skeleton._MATCH
-                                    and 4 * len(bn) >= len(names)]}
+                                    if skeleton.fits(names, bn)]}
         if sub not in recs[sig]["subfolders"]:
             recs[sig]["subfolders"].append(sub)
         recs[sig]["clips"] += 1
@@ -2264,13 +2249,7 @@ def _skeletons() -> dict:
     rig = _rig_rel()
     if rig:
         bodies.setdefault(str(root / rig), None)
-    if all(r.get("measured") for r in rows):
-        found = _stored_skeletons(rows, bodies, root)
-    else:
-        clips: dict = {}
-        for r in rows:
-            clips.setdefault(str(root / r["folder"]), []).append(str(root / r["rel"]))
-        found = skeleton.pack_skeletons(clips, list(bodies), cache=_skel_cache)
+    found = _stored_skeletons(rows, bodies, root)
     out = {}
     for folder, records in found.items():
         pack = "pack::" + _lib_rel(folder)
@@ -2305,7 +2284,7 @@ def api_anim_tree() -> dict:
                         "lists its own `skeletons` (family, bone count and "
                         "the character files in this library whose bones "
                         "match); null = no rig in this library",
-            "measured": bool(rows) and all(r.get("measured") for r in rows),
+            "measured": bool(rows),
             "folders": folders}
 
 
@@ -2417,15 +2396,13 @@ def api_anim_clips(params: dict) -> dict:
                 "title": r["title"],
                 "name": r["title"],   # alias: every other section uses name
                 "bytes": r["bytes"], "tier": e["tier"],
-                "preview": pv, "rate": rate, "key": key}
-        if r.get("measured"):
-            item.update({
+                "preview": pv, "rate": rate, "key": key,
                 "duration_s": r.get("duration_s"), "fps": r.get("fps"),
                 "frames": r.get("frames"),
                 "root_motion": (None if r.get("root_motion") is None
                                 else bool(r["root_motion"])),
                 "family": r.get("family"), "bones": r.get("bones"),
-                "has_mesh": bool(r.get("has_mesh"))})
+                "has_mesh": bool(r.get("has_mesh"))}
         items.append(item)
     total = len(matched)
     resp = {"total": total, "exact": exact,
@@ -3407,8 +3384,6 @@ def _startup_imports(db_path: str, force: bool = False) -> dict:
             # a pass with a failed step is not "served": the next start
             # runs the importers again (an empty signature matches nothing)
             db.set_meta(conn, "served_signature", "" if failed else sig)
-            if not failed:
-                db.set_meta(conn, "served_version", _PHAROS_VERSION)
             if not db.get_meta(conn, "sources_stamp_at"):
                 import time as _time
                 db.set_meta(conn, "sources_stamp_at",
@@ -3475,7 +3450,7 @@ def _after_survey() -> dict:
     first map; the roots follow it (config.reload ran) and the map is
     listed for the page."""
     global _SETUP_MODE
-    _survey_cache["nodes"], _survey_cache["at"] = {}, 0.0
+    _survey_cache["nodes"] = {}
     # the registry must serve the roots: a new library (no registry yet, or
     # one that belongs to another library) puts the server back into setup
     # mode until its indexing ran; a re-survey of the same library stays live
@@ -3514,13 +3489,7 @@ def main(argv=None) -> int:
     parser.add_argument("--rebuild", action="store_true",
                         help="scan every model, audio and clip folder and run every "
                              "importer at start, even when nothing changed")
-    parser.add_argument("--init", action="store_true",
-                        help="first-run: detect folders and write pharos_config.json")
     args = parser.parse_args(argv)
-    if args.init:
-        from asset_service import init as pharos_init
-        pharos_init.run_init()
-        config.reload()
     host = config.NETWORK["host"]
     if not config.is_configured():
         # SETUP MODE: serve the setup page and nothing else until the

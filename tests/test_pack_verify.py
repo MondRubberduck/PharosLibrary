@@ -28,12 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_fresh_install import _min_fbx  # noqa: E402  (shared FBX fixture)
 
 
-import unittest
-
-
-class Skip(unittest.SkipTest):
-    """A check that cannot run on this machine (no Blender, no bash): the
-    runner prints SKIP, never PASS, for it; pytest skips it too."""
+from _runner import Skip  # noqa: E402
 
 
 def _run(script: str, env_extra: dict) -> subprocess.CompletedProcess:
@@ -285,8 +280,6 @@ def _jpeg(w=3, h=2):
     return b"\xff\xd8" + sof + b"\xff\xd9"
 
 
-
-
 def _poison_fbx() -> bytes:
     """Corrupt binary FBX: a valid record header whose first property is
     an S claiming a 2GB length -- the property walk jumps pos past the
@@ -518,15 +511,6 @@ def test_mcp_db_preflight_and_clip_scope():
         conn.close()
 
 
-def _wav(path_bytes=16044):
-    import wave as _w
-    def make(p):
-        with _w.open(str(p), "wb") as f:
-            f.setnchannels(1); f.setsampwidth(2); f.setframerate(8000)
-            f.writeframes(b"\x00\x00" * 8000)
-    return make
-
-
 # ---- INFRA lane: W0.3 Blender-in-CI wrapper (W0.2's PHAROS_REQUIRE_MCP
 # gate lives inside test_mcp_db_preflight_and_clip_scope) ----
 
@@ -635,7 +619,6 @@ def test_kb3d_key_symmetry():
         kit_key_from_texture_dir("kb3d_Apocalypse.png.2k") == "apocalypse"
 
 
-
 def test_kb3d_root_layout_dead_path():
     """A kit whose .blend sits in the kit root references
     'KB3DTextures/4k/X.png' beside it, with no '.blender.native' folder:
@@ -647,7 +630,6 @@ def test_kb3d_root_layout_dead_path():
     kit, key = dead_texture_kit("E:/K/Apo/kb3d_Apocalypse.blender.native/KB3DTextures/4k/T.png")
     assert Path(kit) == Path("E:/K/Apo") and key == "apocalypse"
     assert dead_texture_kit("C:/Lib/Other/textures/T.png") == (None, "")
-
 
 
 def _native_copy(dest=None) -> Path:
@@ -724,8 +706,6 @@ def test_native_driver_fails_loudly():
             capture_output=True, text=True, cwd=str(REPO),
             timeout=120, env=base_env)
         assert r_ok.returncode == 0, (r_ok.stdout or "")[-200:]
-
-
 
 
 def test_no_replace_checks_the_real_target():
@@ -1496,8 +1476,6 @@ def test_scan_rows_of_a_later_converted_pack_are_removed():
                if "Exports" in str(f)]
         conn.close()
         assert r.returncode == 0 and tex == [] and "models only" in r.stdout, (tex, r.stdout[-200:])
-
-
 
 
 def test_purchase_csv_headers_people_type():
@@ -3441,20 +3419,5 @@ def test_verifier_warns_when_the_fbx_holds_more_geometry_than_the_manifest():
 
 
 if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except Skip as exc:
-                print(f"SKIP {name}: {exc}")
-            except AssertionError as exc:
-                failures += 1
-                import traceback
-                tb = traceback.extract_tb(exc.__traceback__)[-1]
-                where = f" [{Path(tb.filename).name}:{tb.lineno}: {(tb.line or '').strip()[:160]}]"
-                print(f"FAIL {name}: {exc}{where}")
-                if os.environ.get("GITHUB_ACTIONS"):      # readable on the run page
-                    print(f"::error title=FAIL {name}::{str(exc)[:300]}{where}".replace("\n", " "))
-    raise SystemExit(1 if failures else 0)
+    from _runner import run
+    run(globals())

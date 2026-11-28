@@ -850,7 +850,7 @@ def import_meshes(db_path: str | Path) -> int:
             # real paths on both sides: a junction, a symlink or a mapped
             # drive spells one file two ways (the index writers keep the
             # config's spelling, the scanner the resolved one)
-            from asset_service.db import _norm_path, _real_path
+            from asset_service.db import _real_path
             covered = {_real_path(r[0]) for r in conn.execute(
                 "SELECT fbx FROM meshes WHERE fbx IS NOT NULL AND fbx != ''")}
             seen: set = set()
