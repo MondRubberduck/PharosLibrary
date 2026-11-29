@@ -16,7 +16,7 @@ the Blender pass are interchangeable rows for the importer.
 import bpy      # noqa: F401  (Blender only)
 import mathutils
 
-_PIVOT_TOL = 0.05
+from asset_service import measure
 
 
 def scene_scale() -> float:
@@ -24,40 +24,6 @@ def scene_scale() -> float:
         return float(bpy.context.scene.unit_settings.scale_length) or 1.0
     except Exception:                                     # noqa: BLE001
         return 1.0
-
-
-def pivot_class(lo, hi, origin, up=2):
-    """Where `origin` sits in the box [lo, hi]: base-centre, corner,
-    centre, top, outside, other (the same classes as measure.py)."""
-    if lo is None or hi is None:
-        return None
-    size = [hi[i] - lo[i] for i in range(3)]
-    if max(size) <= 0:
-        return None
-    tol = max(size) * _PIVOT_TOL
-    pos = []
-    for i in range(3):
-        if size[i] <= tol:
-            # a flat axis: centred when the origin lies in the slab
-            if lo[i] - tol <= origin[i] <= hi[i] + tol:
-                pos.append(0.5)
-                continue
-            return "outside"
-        pos.append((origin[i] - lo[i]) / size[i])
-    if any(p < -0.05 or p > 1.05 for p in pos):
-        return "outside"
-    horiz = [pos[i] for i in range(3) if i != up]
-    centred = all(0.35 <= p <= 0.65 for p in horiz)
-    v = pos[up]
-    if v <= 0.08 and centred:
-        return "base-centre"
-    if v <= 0.08 and all(p <= 0.12 or p >= 0.88 for p in horiz):
-        return "corner"
-    if 0.35 <= v <= 0.65 and centred:
-        return "centre"
-    if v >= 0.92 and centred:
-        return "top"
-    return "other"
 
 
 def _corners(objects, scale):
@@ -102,7 +68,8 @@ def object_record(o, scale=None, source="", section="", kind="blend") -> dict:
         "bbox_min_m": lo, "bbox_max_m": hi, "location_m": loc,
         "materials": [s.material.name for s in o.material_slots if s.material],
         "uv_layers": len(me.uv_layers), "units": "m", "up_axis": "Z",
-        "pivot": pivot_class(lo, hi, loc, 2) if lo else None,
+        # measure.py's rule: both passes write interchangeable rows
+        "pivot": measure.pivot_class(lo, hi, 2, loc),
         "measured_by": "blender",
     }
 

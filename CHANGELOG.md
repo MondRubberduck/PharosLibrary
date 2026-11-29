@@ -1,5 +1,91 @@
 # Changelog
 
+## 1.1.0 (2026-11-28)
+
+A clean-up, right after the release. Months of iterations had left code
+that was written twice, moved past, or that nothing could reach any
+more. Nothing is new and nothing answers differently: the pages, the
+API, the commands, the MCP tools, the config keys and the registry are
+those of 1.0.3. The code is 1,161 lines shorter (32,814 to 31,653 lines
+of Python) and sorted.
+
+- **The server is ten modules.** `browse.py` was one file of 3,569
+  lines: every page, every answer, the file jail and the start-up
+  scans. It holds the routes now (620 lines; a routing table where a
+  412-line if-chain stood). The answers live in one module per section
+  (`api_meshes`, `api_textures`, `api_audio`, `api_collection`,
+  `api_anim`, `api_library`), next to `api_common` (the one matcher,
+  the one list envelope), `served_files` (what may be read from disk),
+  `pages` and `startup`. The MCP server calls the same functions. Paths
+  are read from the config where they are used; the copies the server
+  kept of them, and the hook that refreshed the copies, are gone.
+- **One home for what was written twice.** The library-relative path
+  and the model key (`library_keys`); the web image and sound
+  extensions and the LOD / collider name patterns (`kinds`); the
+  decoding of an index file and the pretty form of a name
+  (`textmatch`); the list of scans a library's layout asks for
+  (`ingest.scan_jobs`, which the server's start reads too); the pivot
+  rule (`measure.pivot_class`, which the Blender pass asks now); what
+  the two Unreal scripts shared (`ue_common.py`); the five test
+  runners (`tests/_runner.py`).
+- **Long functions in pieces.** `doctor` is one function per check,
+  `ingest` one per stage.
+- **Removed, because nothing reached it.**
+  - `uasset_parser.py` and its suite: unused since 0.95.
+  - `serve --init` and `setup --init`: the flag handed the server's
+    arguments to `init` and exited with an error. `pharos.py init` is
+    the command.
+  - `python db.py --init | --stats`: could not start.
+  - `skeleton.pack_skeletons`: the animation API answers from the
+    stored bone names; its rule lives on as `skeleton.fits`.
+  - The scanner's reading of a `manifest.json`: the manifest of a
+    pack's own `Exports` folder was never read there (the pack importer
+    reads it). One hand-made case did reach the code: `scanner.py`
+    pointed at a folder that has `Exports` in its path without being a
+    pack's own (a copy named `Exports_old`, say) and holds a manifest
+    next to its models. Such a scan takes kind and counts from the
+    files now, like every other.
+  - The `served_version` stamp in the registry: written, never read.
+  - In the Unreal scripts: the job file as a command-line fallback and
+    two job keys no driver writes.
+- **For code that imports Pharos' modules:** the functions behind the
+  API moved out of `browse` (`browse.api_meshes(...)` is
+  `api_meshes.search(...)`), and `doctor.find_blender` / `find_ue` are
+  public names. HTTP, CLI and MCP callers notice nothing.
+- Descriptions that had fallen behind the code: the module list, the
+  command list of `pharos.py`, the write rule in SECURITY, how Unreal
+  is found, the exit codes of `relink_pack.sh`, the keys the pipeline
+  README told users to set by hand.
+
+How "nothing answers differently" was checked, old code beside new on
+one library:
+
+- 250 of 250 server answers identical (every API route with typical
+  and odd parameters, the pages, pictures, sounds, model files, error
+  cases).
+- 31 of 34 command outputs identical; the three are help texts
+  (`serve` and `setup` without `--init`, `docs` names its three files).
+- Every importer re-run on a copy of the registry: all eight tables
+  identical (12,434 models, 9,441 parked rows, 3,254 texture sets,
+  4,737 sounds, 259 purchases, 1,930 clips, 117 folders, 53 wiring
+  rows). The scanner on a model folder and on an `Exports` folder:
+  identical rows. A real `ingest` on a small library: the same 45
+  lines.
+- A real conversion on Unreal 5.9: the manifest differs in its four
+  timestamps; 343 files of the same size, 200 textures byte for byte.
+- Blender 5.3 and 5.1: the merged pivot rule against the old one on
+  200,000 boxes, a quarter of them with the origin exactly on a class
+  boundary.
+- A street scene built through the API: every measurement equal.
+- Three reviews of the whole change, read against 1.0.3. They found
+  three edge cases that had shifted (a malformed `Range` header on a
+  sound, a picture replaced while it is being sent, a registry row
+  whose tags are not a list); all three answer as before, and the
+  first two have a test now.
+
+The first start after the upgrade scans the library once and rewrites
+the agent pages, as after every version change.
+
 ## 1.0.3 (2026-11-24)
 
 A check three weeks after 1.0.2, on a machine that had moved on to a

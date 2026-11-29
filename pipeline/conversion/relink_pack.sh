@@ -26,7 +26,10 @@
 #   --verify-only       skip the engine step; just re-verify the current manifest
 #
 # Exit codes: 0 pass, 2 bad usage, 3 discovery failed, 4 sandbox guard failed,
-#             5 engine run produced no result, 6 verification failed
+#             5 engine run produced no result,
+#             7 the run's verdict is FAIL: the verifier's result or the
+#               relink's own report says so (the status file names which),
+#             6 the verifier exited non-zero although its result says PASS
 set -uo pipefail
 
 UE_EXE="${UE_EXE:-}"   # e.g. "/c/Program Files/Epic Games/UE_5.7/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
@@ -96,8 +99,6 @@ VERIFY_ARGS=()
 if [[ "$PREVIEW" == "1" ]]; then
   PREVIEW_M="$(cygpath -m "$PREVIEW_MANIFEST")"
   VERIFY_ARGS=(--manifest "$PREVIEW_MANIFEST")
-elif [[ "$VERIFY_ONLY" == "1" ]]; then
-  VERIFY_ARGS=()
 fi
 
 echo "================================================================"
@@ -240,7 +241,7 @@ PY
   UE_RC=$?
   UE_RAN=1
   END=$(date +%s)
-  echo "UE exit code : $UE_RC  (UE 5.7 can return non-zero from a CEF teardown crash"
+  echo "UE exit code : $UE_RC  (Unreal can return non-zero from a CEF teardown crash"
   echo "                        AFTER the work is done; the report/manifest is the"
   echo "                        pass/fail authority, not this code)"
   echo "UE elapsed   : $((END-START))s"

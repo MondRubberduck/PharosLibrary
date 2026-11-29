@@ -25,15 +25,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fbxfix as F  # noqa: E402  (hand-built FBX files)
+from fbxfix import png as _png  # noqa: E402
 from test_fresh_install import _min_fbx  # noqa: E402  (shared FBX fixture)
+from asset_service import (api_anim, api_audio, api_collection, api_library, api_meshes,  # noqa: E402
+                           api_textures, browse, config, pages, served_files, startup)
 
 
-import unittest
-
-
-class Skip(unittest.SkipTest):
-    """A check that cannot run on this machine (no Blender, no bash): the
-    runner prints SKIP, never PASS, for it; pytest skips it too."""
+from _runner import Skip  # noqa: E402
 
 
 def _run(script: str, env_extra: dict) -> subprocess.CompletedProcess:
@@ -267,24 +266,10 @@ def test_drivers_print_sandbox_remediation():
                 f"{driver} no longer points at the generator: {combined[-300:]}"
 
 
-def _png(w=1, h=1):
-    import zlib
-    def chunk(t, d):
-        c = t + d
-        return (struct.pack(">I", len(d)) + c
-                + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF))
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
-    raw = b"".join(b"\x00" + b"\x10\x20\x30" * w for _ in range(h))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
-
-
 def _jpeg(w=3, h=2):
     sof = (b"\xff\xc0" + struct.pack(">H", 17) + b"\x08"
            + struct.pack(">HH", h, w) + b"\x03" + b"\x01\x22\x00")
     return b"\xff\xd8" + sof + b"\xff\xd9"
-
-
 
 
 def _poison_fbx() -> bytes:
@@ -463,9 +448,9 @@ def test_templates_have_no_extraction_artifacts():
         data = f.read_bytes()
         assert b"\\\\" not in data, \
             f"{f.name} still carries Python-string escape artifacts"
-    src = (REPO / "service" / "asset_service" / "browse.py").read_text(
-        encoding="utf-8")
-    assert '"""<!doctype' not in src, "a page is still inline in browse.py"
+    for mod in ("browse.py", "pages.py"):
+        src = (REPO / "service" / "asset_service" / mod).read_text(encoding="utf-8")
+        assert '"""<!doctype' not in src, f"a page is still inline in {mod}"
     for name in ("viewer", "animation", "dashboard", "batchrender", "tags", "setup"):
         assert (REPO / "service" / "asset_service" / "templates" / f"{name}.html").is_file(), name
 
@@ -518,15 +503,6 @@ def test_mcp_db_preflight_and_clip_scope():
         conn.close()
 
 
-def _wav(path_bytes=16044):
-    import wave as _w
-    def make(p):
-        with _w.open(str(p), "wb") as f:
-            f.setnchannels(1); f.setsampwidth(2); f.setframerate(8000)
-            f.writeframes(b"\x00\x00" * 8000)
-    return make
-
-
 # ---- INFRA lane: W0.3 Blender-in-CI wrapper (W0.2's PHAROS_REQUIRE_MCP
 # gate lives inside test_mcp_db_preflight_and_clip_scope) ----
 
@@ -536,8 +512,8 @@ def _blender_for_checks() -> str:
     env = os.environ.get("BLENDER_EXE", "")
     if env:
         return env if Path(env).is_file() else ""
-    from asset_service.doctor import _find_blender
-    return _find_blender()
+    from asset_service.doctor import find_blender
+    return find_blender()
 
 
 def test_scene_builder_in_blender():
@@ -635,7 +611,6 @@ def test_kb3d_key_symmetry():
         kit_key_from_texture_dir("kb3d_Apocalypse.png.2k") == "apocalypse"
 
 
-
 def test_kb3d_root_layout_dead_path():
     """A kit whose .blend sits in the kit root references
     'KB3DTextures/4k/X.png' beside it, with no '.blender.native' folder:
@@ -647,7 +622,6 @@ def test_kb3d_root_layout_dead_path():
     kit, key = dead_texture_kit("E:/K/Apo/kb3d_Apocalypse.blender.native/KB3DTextures/4k/T.png")
     assert Path(kit) == Path("E:/K/Apo") and key == "apocalypse"
     assert dead_texture_kit("C:/Lib/Other/textures/T.png") == (None, "")
-
 
 
 def _native_copy(dest=None) -> Path:
@@ -724,8 +698,6 @@ def test_native_driver_fails_loudly():
             capture_output=True, text=True, cwd=str(REPO),
             timeout=120, env=base_env)
         assert r_ok.returncode == 0, (r_ok.stdout or "")[-200:]
-
-
 
 
 def test_no_replace_checks_the_real_target():
@@ -1498,8 +1470,6 @@ def test_scan_rows_of_a_later_converted_pack_are_removed():
         assert r.returncode == 0 and tex == [] and "models only" in r.stdout, (tex, r.stdout[-200:])
 
 
-
-
 def test_purchase_csv_headers_people_type():
     """Release check: the setup question asks for a purchase CSV with
     'Name/URL/Price columns', but the importer read only the exact
@@ -1789,7 +1759,7 @@ def test_anim_counts_follow_configured_section():
     clips live in e.g. 'Mocap' read 0 clips and doctor never said READY.
     All counts must use the configured section, and agree with the API."""
     import sqlite3
-    from asset_service import agent_docs, browse, config, db, doctor
+    from asset_service import agent_docs, config, db, doctor
     assert hasattr(db, "anim_clip_count"), "no shared db.anim_clip_count"
     with tempfile.TemporaryDirectory() as td:
         dbp = Path(td) / "a.sqlite"
@@ -1815,15 +1785,15 @@ def test_anim_counts_follow_configured_section():
             assert db.anim_clip_count(conn, "Animation") == 0
         finally:
             conn.close()
-        old_sec, old_db = config.SECTIONS.get("animation"), browse._DB_PATH
+        old_sec, old_db = config.SECTIONS.get("animation"), config.DB_PATH
         config.SECTIONS["animation"] = "Mocap"
-        browse._DB_PATH = str(dbp)
+        config.DB_PATH = str(dbp)
         try:
             counts, _ = doctor._section_counts(str(dbp))
             assert counts.get("anim_packs") == 2, \
                 f"doctor anim_packs={counts.get('anim_packs')} (want 2)"
             c = agent_docs._counts(str(dbp))
-            api = browse.api_anim_clips({})["total"]
+            api = api_anim.search({})["total"]
             assert c["clips"] == api == 3, f"docs={c['clips']} api={api}"
             assert c.get("unmeasured") == 2, \
                 f"docs unmeasured={c.get('unmeasured')} (want 2)"
@@ -1847,7 +1817,7 @@ def test_anim_counts_follow_configured_section():
                 assert n == 3, f"MCP animation_clips={n} (want 3)"
         finally:
             config.SECTIONS["animation"] = old_sec
-            browse._DB_PATH = old_db
+            config.DB_PATH = old_db
 
 
 def test_no_hardcoded_animation_section():
@@ -1855,14 +1825,17 @@ def test_no_hardcoded_animation_section():
     count query and no served rig/clip path may spell it out."""
     import re
     svc = REPO / "service"
-    for rel in ("asset_service/doctor.py", "asset_service/agent_docs.py",
-                "pharos_mcp_server.py", "asset_service/browse.py"):
+    server = ["asset_service/browse.py", "asset_service/pages.py", "asset_service/startup.py",
+              "asset_service/served_files.py"] + sorted(
+        "asset_service/" + p.name for p in (svc / "asset_service").glob("api_*.py"))
+    assert len(server) >= 10, server
+    for rel in ["asset_service/doctor.py", "asset_service/agent_docs.py", "pharos_mcp_server.py"] + server:
         src = (svc / rel).read_text(encoding="utf-8")
         assert "pack::Animation/" not in src, \
             f"{rel} still hard-codes the pack::Animation/ prefix"
-    src = (svc / "asset_service" / "browse.py").read_text(encoding="utf-8")
-    hits = re.findall(r"""['"]Animation/""", src)
-    assert not hits, f"browse.py: {len(hits)} literal 'Animation/...' paths"
+    for rel in server:
+        hits = re.findall(r"""['"]Animation/""", (svc / rel).read_text(encoding="utf-8"))
+        assert not hits, f"{rel}: {len(hits)} literal 'Animation/...' paths"
 
 
 def test_rig_path_follows_section_and_exists():
@@ -1871,38 +1844,35 @@ def test_rig_path_follows_section_and_exists():
     'DONE -- 0 rendered, 0 failed'. The rig path now derives from the
     configured section, is used only when the file exists, reaches the
     pages from the server, and a batch run with no lane counts failures."""
-    from asset_service import browse
-    assert hasattr(browse, "_rig_rel") and hasattr(browse, "_with_rig"), \
-        "no rig-path resolver / page filler"
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        assert browse._rig_rel("Mocap", root) == "", "absent rig not ''"
-        rig = root / "Mocap" / browse._RIG_SUBPATH
+        assert api_anim.rig_rel("Mocap", root) == "", "absent rig not ''"
+        rig = root / "Mocap" / api_anim.RIG_SUBPATH
         rig.parent.mkdir(parents=True)
         rig.write_bytes(b"x")
-        assert browse._rig_rel("Mocap", root) == \
-            "Mocap/" + browse._RIG_SUBPATH
-        assert browse._rig_rel("Animation", root) == ""
-    orig = browse._rig_rel
+        assert api_anim.rig_rel("Mocap", root) == \
+            "Mocap/" + api_anim.RIG_SUBPATH
+        assert api_anim.rig_rel("Animation", root) == ""
+    orig = api_anim.rig_rel
     try:
-        browse._rig_rel = lambda *a, **k: ""
+        api_anim.rig_rel = lambda *a, **k: ""
         for name in ("VIEWER_PAGE", "ANIM_PAGE", "BATCH_PAGE"):
-            page = getattr(browse, name)
+            page = getattr(pages, name)
             assert "{{RIG_REL}}" in page, f"{name}: rig not server-filled"
-            assert "{{RIG_REL}}" not in browse._with_rig(page), name
-        assert 'DUMMY=""' in browse._with_rig(browse.BATCH_PAGE)
-        browse._rig_rel = lambda *a, **k: 'M"x</script>'
-        assert '"M\\"x\\u003c/script>"' in browse._with_rig(
-            browse.BATCH_PAGE), "rig path not escaped for a JS string"
+            assert "{{RIG_REL}}" not in pages.with_rig(page), name
+        assert 'DUMMY=""' in pages.with_rig(pages.BATCH_PAGE)
+        api_anim.rig_rel = lambda *a, **k: 'M"x</script>'
+        assert '"M\\"x\\u003c/script>"' in pages.with_rig(
+            pages.BATCH_PAGE), "rig path not escaped for a JS string"
     finally:
-        browse._rig_rel = orig
-    assert "if(!lanes.length)" in browse.BATCH_PAGE, \
+        api_anim.rig_rel = orig
+    assert "if(!lanes.length)" in pages.BATCH_PAGE, \
         "/batchrender with no render lane must count every clip as failed"
 
 
 def test_doctor_honours_blender_exe():
     """C12: doctor's docstring says Blender is found via BLENDER_EXE first,
-    but _find_blender() ignored it. An existing file wins; a set-but-
+    but find_blender() ignored it. An existing file wins; a set-but-
     missing path is ignored (falls through to PATH / install dirs). The
     install-dir pick is version-aware (lexical sort chose 5.9 over 5.10)."""
     from asset_service import doctor
@@ -1915,10 +1885,10 @@ def test_doctor_honours_blender_exe():
         missing = str(tmp / "missing" / "blender.exe")
         try:
             os.environ["BLENDER_EXE"] = str(exe)
-            got = doctor._find_blender()
+            got = doctor.find_blender()
             assert got == str(exe), f"BLENDER_EXE ignored: got {got!r}"
             os.environ["BLENDER_EXE"] = missing
-            assert doctor._find_blender() != missing, \
+            assert doctor.find_blender() != missing, \
                 "a set-but-missing BLENDER_EXE must be ignored"
             assert old_root is not None, "no BLENDER_WIN_ROOT constant"
             (tmp / "empty").mkdir()
@@ -1928,7 +1898,7 @@ def test_doctor_honours_blender_exe():
                 d = tmp / "BF" / f"Blender {ver}"
                 d.mkdir(parents=True)
                 (d / "blender.exe").write_bytes(b"")
-            got = doctor._find_blender()
+            got = doctor.find_blender()
             assert got and Path(got).parent.name == "Blender 5.10", \
                 f"picked {got!r}, want the highest version (5.10)"
         finally:
@@ -1941,15 +1911,6 @@ def test_doctor_honours_blender_exe():
                     os.environ[k] = v
 
 
-def _fbxfix():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "fbxfix", str(REPO / "tests" / "fbxfix.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def test_measure_reads_the_facts_of_every_format():
     """One read of a file gives size and corners in metres, units and up
     axis, the pivot class, materials, UV layers, skin and bones, LOD and
@@ -1959,7 +1920,6 @@ def test_measure_reads_the_facts_of_every_format():
     import json
     import tempfile
     from asset_service import measure
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         # a 1 m cube on the ground in a Y-up cm file, two UV layers, two
@@ -2137,7 +2097,6 @@ def test_measure_folder_caches_by_size_and_mtime():
     import os
     import tempfile
     from asset_service import measure, config
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "Lib"
         (root / "Models" / "A").mkdir(parents=True)
@@ -2184,7 +2143,6 @@ def test_clips_and_folders_tables_from_measured_records():
     import sqlite3
     import tempfile
     from asset_service import clips_import, folders_import, library_map, config, db
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "Lib"
         anim = root / "Animation"
@@ -2530,7 +2488,7 @@ def test_doctor_finds_unreal_through_the_launcher_manifest():
             {"InstallLocation": str(tmp / "UE_5.5"), "AppName": "UE_5.5", "AppVersion": "5.5.1"},
             {"InstallLocation": str(tmp / "Fortnite"), "AppName": "Fortnite"}]}), encoding="utf-8")
         pat = (tmp / "UE_5.4" / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe").as_posix()
-        assert doctor._find_ue(manifest=man, patterns=(pat,)) == str(exes["5.8"])
+        assert doctor.find_ue(manifest=man, patterns=(pat,)) == str(exes["5.8"])
         # a custom install folder without the version in its name: the
         # launcher's AppName says it, and the newest still wins
         custom = tmp / "Engines" / "Unreal" / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
@@ -2540,9 +2498,9 @@ def test_doctor_finds_unreal_through_the_launcher_manifest():
         man2.write_text(json.dumps({"InstallationList": [
             {"InstallLocation": str(tmp / "Engines" / "Unreal"), "AppName": "UE_5.9", "AppVersion": "5.9.0"},
             {"InstallLocation": str(tmp / "UE_5.8"), "AppName": "UE_5.8", "AppVersion": "5.8.0"}]}), encoding="utf-8")
-        assert doctor._find_ue(manifest=man2, patterns=(pat,)) == str(custom)
-        assert doctor._find_ue(manifest=tmp / "missing.dat", patterns=(pat,)) == str(exes["5.4"])
-        assert doctor._find_ue(manifest=tmp / "missing.dat", patterns=(str(tmp / "none" / "*"),)) == ""
+        assert doctor.find_ue(manifest=man2, patterns=(pat,)) == str(custom)
+        assert doctor.find_ue(manifest=tmp / "missing.dat", patterns=(pat,)) == str(exes["5.4"])
+        assert doctor.find_ue(manifest=tmp / "missing.dat", patterns=(str(tmp / "none" / "*"),)) == ""
         assert doctor._ue_version(str(exes["5.8"])) == (5, 8) and doctor._ue_version("x") == (0, 0)
         old = os.environ.get("UE_EXE")
         os.environ["UE_EXE"] = str(exes["5.4"])
@@ -2597,24 +2555,23 @@ def test_placed_bbox_follows_the_builder():
     or not); an OBJ holding one object is re-pivoted to its footprint
     centre on its base; null only for a row not measured from the file
     (a manifest row whose exported file was never scanned)."""
-    from asset_service import browse
     row = {"bbox_min_x": 4.92, "bbox_min_y": -1.0, "bbox_min_z": 0.0,
            "bbox_max_x": 11.30, "bbox_max_y": 1.0, "bbox_max_z": 3.0, "fbx": "D:/Lib/Props/a.fbx"}
     corners = [[4.92, -1.0, 0.0], [11.3, 1.0, 3.0]]
-    assert browse._placed_bbox(row, {"pivot": "corner"}) == corners
-    assert browse._placed_bbox(row, {"pivot": "base-centre", "mesh_models": 1}) == corners
-    assert browse._placed_bbox(row, {"pivot": "centre", "mesh_models": 2}) == corners
-    assert browse._placed_bbox(row, {"pivot": "centre", "nested_mesh": True}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "corner"}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "base-centre", "mesh_models": 1}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "centre", "mesh_models": 2}) == corners
+    assert api_meshes.placed_bbox(row, {"pivot": "centre", "nested_mesh": True}) == corners
     obj = {**row, "fbx": "D:/Lib/Props/a.obj"}
     base_centre = [[-3.19, -1.0, 0.0], [3.19, 1.0, 3.0]]
-    assert browse._placed_bbox(obj, {"pivot": "corner"}) == base_centre
-    assert browse._placed_bbox(obj, {"pivot": "centre"}) == base_centre
-    assert browse._placed_bbox(obj, {"pivot": "centre", "mesh_models": 3}) == corners   # several keep their layout
-    assert browse._placed_bbox(row, {}) is None and browse._placed_bbox(row, None) is None
-    assert browse._placed_bbox({"bbox_min_x": None, "fbx": "x.obj"}, {"pivot": "centre"}) is None
-    item = browse._mesh_extras({**obj, "facts": json.dumps({"pivot": "base-centre"}), "recipe": {}, "meta": {}})
+    assert api_meshes.placed_bbox(obj, {"pivot": "corner"}) == base_centre
+    assert api_meshes.placed_bbox(obj, {"pivot": "centre"}) == base_centre
+    assert api_meshes.placed_bbox(obj, {"pivot": "centre", "mesh_models": 3}) == corners   # several keep their layout
+    assert api_meshes.placed_bbox(row, {}) is None and api_meshes.placed_bbox(row, None) is None
+    assert api_meshes.placed_bbox({"bbox_min_x": None, "fbx": "x.obj"}, {"pivot": "centre"}) is None
+    item = api_meshes.mesh_extras({**obj, "facts": json.dumps({"pivot": "base-centre"}), "recipe": {}, "meta": {}})
     assert item["placed_bbox"][1] == [3.19, 1.0, 3.0] and item["bbox_min"] == [4.92, -1.0, 0.0]
-    item = browse._mesh_extras({**row, "facts": json.dumps({"pivot": "centre", "mesh_models": 2}), "recipe": {}, "meta": {}})
+    item = api_meshes.mesh_extras({**row, "facts": json.dumps({"pivot": "centre", "mesh_models": 2}), "recipe": {}, "meta": {}})
     assert item["placed_bbox"] == corners and item["bbox_max"] == [11.3, 1.0, 3.0]
 
 
@@ -2625,7 +2582,6 @@ def test_measure_counts_a_files_models_and_their_nesting():
     cheap FBX triangle counter reads the index arrays alone and agrees
     with the full reader."""
     from asset_service import measure, fbx_dims
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         one = F.fbx_bytes([F.global_settings(), F.objects(F.box_mesh(), F.model(1, "Cube", "Mesh")),
@@ -2786,7 +2742,6 @@ def test_recipe_rows_take_the_measured_corners_of_their_exported_file():
     After the scan of its Exports the import gives the row the parked scan
     row's measured corners, sizes and pivot, so placed_bbox is exact."""
     import sqlite3
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         lib = tmp / "Lib"
@@ -2846,8 +2801,7 @@ def test_recipe_rows_take_the_measured_corners_of_their_exported_file():
         assert [row["bbox_x"], row["bbox_y"], row["bbox_z"]] == [1.0, 1.0, 1.0], [row["bbox_x"], row["bbox_y"], row["bbox_z"]]
         facts = json.loads(row["facts"] or "{}")
         assert facts.get("pivot") == "base-centre", facts
-        from asset_service import browse
-        assert browse._placed_bbox(dict(row), facts) == [[-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]]
+        assert api_meshes.placed_bbox(dict(row), facts) == [[-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]]
 
 
 def test_manifest_validator_wants_numbers():
@@ -3403,7 +3357,6 @@ def test_verifier_warns_when_the_fbx_holds_more_geometry_than_the_manifest():
     the Nanite source (8,514 vs 4,754,752 once): the verifier compares the
     largest files' triangle counts and warns, advisory only (PASS stays
     PASS); the status carries the count as a gap."""
-    F = _fbxfix()
     with tempfile.TemporaryDirectory() as tmp:
         exports = Path(tmp) / "NanPack" / "Exports"
         (exports / "FBX").mkdir(parents=True)
@@ -3441,20 +3394,5 @@ def test_verifier_warns_when_the_fbx_holds_more_geometry_than_the_manifest():
 
 
 if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except Skip as exc:
-                print(f"SKIP {name}: {exc}")
-            except AssertionError as exc:
-                failures += 1
-                import traceback
-                tb = traceback.extract_tb(exc.__traceback__)[-1]
-                where = f" [{Path(tb.filename).name}:{tb.lineno}: {(tb.line or '').strip()[:160]}]"
-                print(f"FAIL {name}: {exc}{where}")
-                if os.environ.get("GITHUB_ACTIONS"):      # readable on the run page
-                    print(f"::error title=FAIL {name}::{str(exc)[:300]}{where}".replace("\n", " "))
-    raise SystemExit(1 if failures else 0)
+    from _runner import run
+    run(globals())

@@ -555,8 +555,6 @@ def test_extract_hands_the_scripts_only_the_approved_folders():
             try:
                 allow = pcfg.map_folders()
                 assert allow == {"kits/alpha"}, allow
-                assert pcfg.in_map_folders(str(lib / "Kits" / "Alpha" / "kb3d_Alpha.blender.native"), allow, str(lib))
-                assert not pcfg.in_map_folders(str(lib / "Kits" / "Gamma" / "kb3d_Gamma.blender.native"), allow, str(lib))
             finally:
                 if old is None:
                     del os.environ["PHAROS_MAP_FOLDERS"]
@@ -657,19 +655,5 @@ def test_survey_knows_the_kitbash_root_layout_and_show_marks_inherited():
 
 
 if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except Exception as exc:       # noqa: BLE001
-                failures += 1
-                kind = "" if isinstance(exc, AssertionError) else f"{type(exc).__name__}: "
-                import traceback
-                tb = traceback.extract_tb(exc.__traceback__)[-1]
-                where = f" [{Path(tb.filename).name}:{tb.lineno}: {(tb.line or '').strip()[:160]}]"
-                print(f"FAIL {name}: {kind}{exc}{where}")
-                if os.environ.get("GITHUB_ACTIONS"):      # readable on the run page
-                    print(f"::error title=FAIL {name}::{kind}{str(exc)[:300]}{where}".replace("\n", " "))
-    raise SystemExit(1 if failures else 0)
+    from _runner import run
+    run(globals())

@@ -123,6 +123,6 @@ roots, kit root, skipped folders). Change the map, not the config.
 - PowerShell aliases `curl`; use `curl.exe`.
 - Blender always runs with `--background --factory-startup`.
 - The suites are the contract: `tests/test_db.py`,
-  `test_uasset_parser.py`, `test_pack_verify.py`, `test_search.py`,
-  `test_survey.py`, `test_fresh_install.py` stay green; a fix without a
-  regression check is not done.
+  `test_pack_verify.py`, `test_search.py`, `test_survey.py`,
+  `test_fresh_install.py` stay green; a fix without a regression check
+  is not done.

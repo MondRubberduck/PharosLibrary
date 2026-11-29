@@ -6,9 +6,9 @@ Source : the records produced by the native import pass -- the importable
 Output: <library_root>/_Agent_Files/native_models.jsonl
 
 Schema is models.jsonl-compatible so an agent queries all four indexes the same way.
-Deliberately EXCLUDED: the .blend object enumeration (native_index_blends.jsonl) --
-the owner's standing instruction is to leave .blend files alone, and the KitBash3D
-kits are already covered assembly-by-assembly by kb3d_models.jsonl.
+The .blend object enumeration (native_index_blends.jsonl) is not read here:
+promote_blends.py adds it, for the folders the library map approved; the
+KitBash3D kits are covered assembly-by-assembly by kb3d_models.jsonl.
 """
 import collections, glob, io, json, os, sys
 from pathlib import Path

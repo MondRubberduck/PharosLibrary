@@ -11,7 +11,6 @@ A failing file fails its tile only; the run goes on.
 """
 
 import json
-import math
 import os
 import sys
 import traceback

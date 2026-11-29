@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "service"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from asset_service import clips_import, db  # noqa: E402
 
@@ -56,7 +57,6 @@ def test_roundtrip():
             assert db.sources_signature(db_path, [f]) != sig2, "a changed source file changes it"
             # a folder in the list: a file added directly in it moves its mtime
             import os
-            import time
             d = Path(tmp) / "Sets"
             d.mkdir()
             os.utime(d, (1_700_000_000, 1_700_000_000))
@@ -88,13 +88,5 @@ def test_roundtrip():
 
 
 if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except AssertionError as exc:
-                failures += 1
-                print(f"FAIL {name}: {exc}")
-    raise SystemExit(1 if failures else 0)
+    from _runner import run
+    run(globals())

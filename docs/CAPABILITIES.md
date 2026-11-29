@@ -194,8 +194,9 @@ package. The keys
 No owner-specific path exists anywhere in the code; the only absolute
 defaults left are STANDARD install locations searched for optional
 engines (Blender: `BLENDER_EXE`, then PATH, then the newest version under
-Program Files or /Applications; Unreal: `UE_EXE`), every one of them
-env-overridable. `python pharos.py
+Program Files or /Applications; Unreal: `UE_EXE`, else the newest
+version among the installs the Epic launcher lists and the standard
+folder), every one of them env-overridable. `python pharos.py
 init` defaults the registry and previews to `~/.pharos/`. Asset files are
 never written: the only writes inside the library root are the generated
 index files, the library map and the agents' builds (`builds/<scene>/`)

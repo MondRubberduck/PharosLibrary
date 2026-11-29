@@ -277,7 +277,7 @@ START=$(date +%s)
 UE_RC=$?
 END=$(date +%s)
 UE_ELAPSED=$((END-START))
-echo "UE exit code : $UE_RC  (UE 5.7 often returns non-zero from a CEF teardown"
+echo "UE exit code : $UE_RC  (Unreal often returns non-zero from a CEF teardown"
 echo "                        crash AFTER the manifest is written; the manifest,"
 echo "                        not this code, is the pass/fail authority)"
 echo "UE elapsed   : ${UE_ELAPSED}s ($(printf '%d:%02d' $((UE_ELAPSED/60)) $((UE_ELAPSED%60))))"

@@ -291,15 +291,3 @@ def fbx_file_info(path: str | Path) -> dict | None:
             "unit_scale_factor": usf if usf and usf > 0 else None,
             "fbx_version": version}
 
-
-def fbx_bbox_m(path: str | Path) -> dict | None:
-    """Convenience: file-level geometry in METRES (truth-verified against
-    Blender measurements: raw * UnitScaleFactor/100, default factor 1)."""
-    info = fbx_file_info(path)
-    if info is None:
-        return None
-    k = (info["unit_scale_factor"] or 1.0) / 100.0
-    return {"bbox_m": [(info["bbox_max"][i] - info["bbox_min"][i]) * k
-                       for i in range(3)],
-            "triangles": info["triangles"],
-            "vertices": info["vertices"]}

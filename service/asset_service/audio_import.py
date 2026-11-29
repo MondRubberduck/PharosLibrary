@@ -24,10 +24,9 @@ from pathlib import Path
 # allow standalone execution
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from asset_service import config
+from asset_service import kinds
 from asset_service import textmatch as tm
 
-
-PLAYABLE = {".wav", ".ogg", ".mp3", ".flac", ".m4a"}
 
 AUDIO_DDL = """
 CREATE TABLE IF NOT EXISTS audio (
@@ -103,13 +102,7 @@ AUDIO_THEMES = {
 def _pretty(stem: str) -> str:
     s = re.sub(r"[._][A-Z]{3,6}\d*\.\d{2,4}$", "", stem)      # vendor codes
     s = re.sub(r"\s*\(\d+\)$", "", s)                          # ' (1)' dups
-    parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s).replace("_", " ").split()
-    out = " ".join(p for p in parts if p)
-    return out[:1].upper() + out[1:] if out else stem
-
-
-def _kebab(x: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", (x or "").lower()).strip("-")
+    return tm.pretty(s, stem)
 
 
 def import_audio(db_path: str | Path, root=None) -> int:
@@ -156,20 +149,7 @@ def import_audio(db_path: str | Path, root=None) -> int:
                 pass
 
         n = 0
-        # cp1252/latin-1 fallback: strict utf-8 emptied the whole audio
-        # section when the crawl index carried non-ASCII filenames
-        raw = jsonl_file.read_bytes()
-        text = None
-        for enc in ("utf-8", "cp1252", "latin-1"):
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        if text is None:
-            raise UnicodeDecodeError("audio index", raw[:1], 0, 1,
-                                     "undecodable")
-        for line in text.splitlines():
+        for line in tm.decode(jsonl_file.read_bytes()).splitlines():
                 line = line.strip()
                 if not line:
                     continue
@@ -195,7 +175,7 @@ def import_audio(db_path: str | Path, root=None) -> int:
                                          AUDIO_THEMES, strict=True)
                 stems = list(dict.fromkeys(
                     tm.stems(stem) + tm.stems(cat) + tm.stems(sub)))
-                facets = {"cat": _kebab(cat), "sub": _kebab(sub)}
+                facets = {"cat": tm.kebab(cat), "sub": tm.kebab(sub)}
                 meta = json.dumps({"stems": stems, "themes": themes,
                                    "facets": facets}, ensure_ascii=False)
                 tags = json.dumps(list(dict.fromkeys(words + themes)),
@@ -207,7 +187,7 @@ def import_audio(db_path: str | Path, root=None) -> int:
                     (old_ids.get(rel), _pretty(stem), cat, sub, rel, ext,
                      e.get("bytes") or 0,
                      e.get("dur") if e.get("dur") is not None else 0.0, e.get("sr"), e.get("ch"),
-                     1 if ext in PLAYABLE else 0,
+                     1 if ext in kinds.WEB_AUDIO else 0,
                      cm.get("desc") or "", tags, meta, "crawl"))
                 n += 1
         conn.commit()

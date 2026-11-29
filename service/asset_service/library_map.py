@@ -47,7 +47,6 @@ from . import textmatch as tm
 # dropdown) and the look words beside the style markers
 DOMAINS = ("Human Animations", "Archviz", "Props", "Environment",
            "Characters", "Textures_HDRI")
-STYLES = ("Photorealistic", "Stylized", "Neutral/Unclassified")
 from .survey import DECISIONS, KINDS, survey
 
 FILE = "library_map.csv"

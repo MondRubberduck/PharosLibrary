@@ -4,8 +4,8 @@ Written by `pharos.py measure --clips <animation folder>` (ingest runs it
 for the animation section) from measure.py's records: duration, fps,
 frames, root motion, skeleton signature and family, bone names, whether
 the file also carries a mesh. The animation API, the agent docs and the
-MCP server read it; a registry without it (an older ingest) still
-answers from the legacy pack tables until the next ingest.
+MCP server read it; a registry without it answers with no clips until
+the next ingest.
 """
 
 from __future__ import annotations
@@ -49,18 +49,6 @@ def ensure_table(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)")}
     if "is_body" not in cols:             # a table from before 1.0
         conn.execute("ALTER TABLE clips ADD COLUMN is_body INTEGER DEFAULT 0")
-
-
-def migrate(conn: sqlite3.Connection) -> bool:
-    """Give a clips table from before 1.0 its is_body column (the server
-    read 'no such column: is_body' on every animation page of a 0.95
-    registry until the next ingest). True when the column was added."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)")}
-    if cols and "is_body" not in cols:
-        conn.execute("ALTER TABLE clips ADD COLUMN is_body INTEGER DEFAULT 0")
-        conn.commit()
-        return True
-    return False
 
 
 def body_filter(conn: sqlite3.Connection, bodies: bool = False) -> str:
@@ -174,11 +162,3 @@ def write_clips(db_path, root, section, verbose: bool = False) -> tuple:
     db.touch_sources(db_path)
     return len(rows), stats
 
-
-def clip_count(conn: sqlite3.Connection, packs: bool = False):
-    """Rows (or distinct folders) of the clips table; None when the table
-    is absent or empty (then the legacy pack tables are the answer)."""
-    if not has_rows(conn):
-        return None
-    sql = "SELECT COUNT(DISTINCT folder) FROM clips" if packs else "SELECT COUNT(*) FROM clips"
-    return conn.execute(sql).fetchone()[0]

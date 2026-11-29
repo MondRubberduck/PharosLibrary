@@ -47,23 +47,14 @@ _TIME_MODES = {0: 30.0, 1: 120.0, 2: 100.0, 3: 60.0, 4: 50.0, 5: 48.0, 6: 30.0,
 _UNITS = ((1.0, "cm"), (100.0, "m"), (2.54, "in"), (0.1, "mm"), (30.48, "ft"),
           (10.0, "dm"), (1000.0, "km"), (91.44, "yd"))
 MEASURED_EXTS = frozenset(kinds.MODEL_SCAN | {".bvh"})
-_LOD_RE = re.compile(r"(?:^|[^a-z0-9])lod[ _-]?(\d{1,2})(?![0-9])", re.I)
 _COLLISION_RE = re.compile(r"^(?:ucx|ubx|ucp|usp)[_\-]", re.I)
 _VARIANT_RE = re.compile(r"(?:[ _\-]?\d{1,3}[a-z]?|[ _\-](?:v(?:ar)?\d{1,3}|[a-z]))$", re.I)
-_ROOT_BONES = ("root", "hips", "pelvis", "hip", "cog", "reference", "armature",
-               "motion")
 _GENERIC_DIRS = frozenset((
     "fbx", "obj", "mesh", "meshes", "model", "models", "export", "exports",
     "source", "sources", "lod", "lods", "geometry", "geo", "3d", "files",
     "assets", "content", "textures", "materials", "sm", "sk", "static",
     "staticmesh", "staticmeshes", "skeletal", "data", "game", "generic",
     "low", "high", "lowpoly", "highpoly", "final", "new", "old", "v1", "v2"))
-_KEYS = ("rel", "ext", "bytes", "mtime_ns", "kind", "triangles", "vertices",
-         "bbox_min_m", "bbox_max_m", "bbox_m", "units", "unit_scale", "up_axis",
-         "pivot", "materials", "uv_layers", "skin", "bones", "bone_names",
-         "lod_level", "lod_group", "collision", "variant_group", "category_hint",
-         "clips", "has_mesh", "scale_suspect", "error", "measured_by",
-         "measured_at", "schema")
 
 
 # ----------------------------------------------------------------- helpers
@@ -90,10 +81,12 @@ def _units(scale) -> str:
     return f"x{scale:g}cm"
 
 
-def pivot_class(lo, hi, up: int) -> str | None:
+def pivot_class(lo, hi, up: int, origin=(0.0, 0.0, 0.0)) -> str | None:
     """Where the origin sits in the box: base-centre (the ground contact
     under the middle, what placement wants), corner, centre, top, or
-    outside the box. `up` is the index of the vertical axis."""
+    outside the box. `up` is the index of the vertical axis; `origin` is
+    the point asked about, the file's own origin unless given (Blender
+    asks about an object's location in a world-space box)."""
     if lo is None or hi is None or any(h < l for l, h in zip(lo, hi)):
         return None
     size = [h - l for l, h in zip(lo, hi)]
@@ -105,11 +98,11 @@ def pivot_class(lo, hi, up: int) -> str | None:
         if size[i] <= tol:
             # a flat axis (a card, a plane): centred when the origin lies in
             # the slab, else the origin is off the geometry
-            if lo[i] - tol <= 0.0 <= hi[i] + tol:
+            if lo[i] - tol <= origin[i] <= hi[i] + tol:
                 pos.append(0.5)
                 continue
             return "outside"
-        pos.append((0.0 - lo[i]) / size[i])
+        pos.append((origin[i] - lo[i]) / size[i])
     if any(p < -0.05 or p > 1.05 for p in pos):
         return "outside"
     horiz = [pos[i] for i in range(3) if i != up]
@@ -129,9 +122,9 @@ def pivot_class(lo, hi, up: int) -> str | None:
 def name_facts(stem: str) -> dict:
     """LOD level and group, collision hull, variant group from a file or
     object name."""
-    m = _LOD_RE.search(stem)
+    m = kinds.LOD_RE.search(stem)
     lod_level = int(m.group(1)) if m else None
-    base = _LOD_RE.sub("", stem).strip(" _-") if m else stem
+    base = kinds.LOD_RE.sub("", stem).strip(" _-") if m else stem
     variant = _VARIANT_RE.sub("", base).strip(" _-") or base
     return {"lod_level": lod_level,
             "lod_group": base.lower() if m else None,

@@ -9,7 +9,7 @@ Runs INSIDE Blender, never under plain Python:
 this; CI runs it in the `blender` job.)
 
 Every fixture is generated here: primitives exported with
-bpy.ops.export_scene.fbx, 1x1 PNGs from test_pack_verify._png(). No
+bpy.ops.export_scene.fbx, 1x1 PNGs from fbxfix.png(). No
 library assets. Each check builds through the real scene_builder.build(),
 SAVES the .blend, REOPENS it headless and asserts on the reopened file.
 Any failed check raises at the end, so --python-exit-code 1 makes the
@@ -30,7 +30,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "service"))
 sys.path.insert(0, str(REPO / "tests"))
 
-from test_pack_verify import _png  # noqa: E402  (shared PNG fixture)
+from fbxfix import png as _png  # noqa: E402  (shared PNG fixture)
 from asset_service import config as _config  # noqa: E402
 from asset_service import scene_builder  # noqa: E402
 

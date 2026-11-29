@@ -485,15 +485,16 @@ def main() -> int:
         meshes_import.import_meshes(dbp)   # must not wipe/lock anything
 
         # 3. API surface: empty mesh/audio sections serve zero, not errors
-        import asset_service.browse as browse
-        browse._DB_PATH = dbp
-        st = browse.api_stats()
+        from asset_service import (api_anim, api_audio, api_collection, api_library,
+                                   api_meshes, api_textures)
+        config.DB_PATH = dbp
+        st = api_library.stats()
         check("stats sections live",
               st["sections"]["collection"] == 1
               and st["sections"]["meshes"] == 0, str(st["sections"]))
-        m = browse.api_meshes({"q": ["a"]})
+        m = api_meshes.search({"q": ["a"]})
         check("q=a -> 0 (token-bomb regression)", m["total"] == 0)
-        a = browse.api_audio_items({"q": [""]})
+        a = api_audio.search({"q": [""]})
         check("empty audio section serves 200-shape", a["total"] == 0)
 
         # B9: a semicolon CSV (German Excel default) parses, not
@@ -521,7 +522,7 @@ def main() -> int:
             cwd=str(REPO))
         check("scanner exit 0", rc_scan.returncode == 0,
               rc_scan.stderr[-120:] if rc_scan.returncode else "")
-        m2 = browse.api_meshes({})
+        m2 = api_meshes.search({})
         check("scanner meshes queryable", m2["total"] == 3,
               f"total={m2['total']}")
         # The token-bomb check above runs while the meshes table is EMPTY, so
@@ -529,8 +530,8 @@ def main() -> int:
         # present the guard is the only thing standing between `q=a` and the
         # whole library (verified by mutation: guard removed -> total=3).
         check("q=a -> 0 with rows indexed (token-bomb regression)",
-              browse.api_meshes({"q": ["a"]})["total"] == 0,
-              f"total={browse.api_meshes({'q': ['a']})['total']}")
+              api_meshes.search({"q": ["a"]})["total"] == 0,
+              f"total={api_meshes.search({'q': ['a']})['total']}")
         plate = next((i for i in m2["items"] if i["name"] == "plate"), None)
         check("plate row present", plate is not None)
         if plate:
@@ -555,7 +556,7 @@ def main() -> int:
             "\"facets\":{}}')")
         _c0.commit()
         _c0.close()
-        mf = browse.api_meshes({"min_dim": ["0.9"], "max_dim": ["1.1"]})
+        mf = api_meshes.search({"min_dim": ["0.9"], "max_dim": ["1.1"]})
         check("B1: dims filter returns only measured hits",
               all(0.9 <= max(i["bbox_m"]) <= 1.1 for i in mf["items"])
               and any(i["name"] == "plate" for i in mf["items"])
@@ -576,8 +577,8 @@ def main() -> int:
             "'{\"stems\":[\"vâse\"],\"themes\":[],\"facets\":{}}')")
         _c.commit()
         _c.close()
-        u1 = browse.api_meshes({"q": ["vâse"]})
-        u2 = browse.api_meshes({"q": ["vase"]})
+        u1 = api_meshes.search({"q": ["vâse"]})
+        u2 = api_meshes.search({"q": ["vase"]})
         check("B7: accented query finds accented asset",
               any("âse" in (i["name"] or "") for i in u1["items"])
               or u1["total"] >= 1, f"q=vâse total={u1['total']}")
@@ -585,7 +586,7 @@ def main() -> int:
               u2["total"] >= 1, f"q=vase total={u2['total']}")
         # B8: OR-fallback items carry the same fields as primary items --
         # the short ones by default, the full ones with detail=1 (0.10)
-        mf_all = browse.api_meshes({"q": ["plate lid"]})   # AND fails -> OR
+        mf_all = api_meshes.search({"q": ["plate lid"]})   # AND fails -> OR
         fb_items = mf_all["items"]
         # the precondition is a check of its own: if 'plate lid' ever stops
         # being a fallback, the two B8 checks below must not vanish silently
@@ -597,7 +598,7 @@ def main() -> int:
                   all(i.get("key") and len(i.get("bbox_m") or []) == 3
                       for i in fb_items),
                   str([i.get("key") for i in fb_items][:2]))
-            fb_full = browse.api_meshes({"q": ["plate lid"],
+            fb_full = api_meshes.search({"q": ["plate lid"],
                                          "detail": ["1"]})["items"]
             check("B8: detail=1 fallback items keep fbx/view_url/recipe",
                   all(i.get("fbx") and i.get("view_url")
@@ -625,24 +626,24 @@ def main() -> int:
                              2.0, 2.0, 0.0, 2.0, None))
         _cb.commit()
         # 1.4: the registry is Z-up -- height is bbox Z
-        h1 = browse.api_meshes({"q": ["fixturepole"], "min_h": ["5"]})
+        h1 = api_meshes.search({"q": ["fixturepole"], "min_h": ["5"]})
         check("1.4: min_h filters on Z (standing 20 m pole found)",
               h1["total"] == 1 and h1["items"][0]["bbox_m"][2] == 20.0,
               f"total={h1['total']} "
               f"h={[i['bbox_m'][2] for i in h1['items']]}")
-        h2 = browse.api_meshes({"q": ["fixtureflat"], "min_h": ["0.1"]})
-        h2_all = browse.api_meshes({"q": ["fixtureflat"]})["total"]
+        h2 = api_meshes.search({"q": ["fixtureflat"], "min_h": ["0.1"]})
+        h2_all = api_meshes.search({"q": ["fixtureflat"]})["total"]
         check("1.4: zero-height row excluded by min_h=0.1",
               h2["total"] == 0 and h2_all == 1,
               f"filtered={h2['total']} unfiltered={h2_all}")
         # 1.2 mask role: not a named material map (excluded like `other`)
-        _hp = browse.api_meshes({"q": ["fixturepole"],
+        _hp = api_meshes.search({"q": ["fixturepole"],
                                  "detail": ["1"]})["items"]
         _hero = _hp[0]["hero_textures"] if _hp else {}
         check("1.2 mask: HTTP hero_textures excludes mask",
               "albedo" in _hero and "mask" not in _hero, str(_hero))
         # 1.6b: one variant group per query word ('crates' hits 'crate')
-        _pl = browse.api_meshes({"q": ["crates"]})
+        _pl = api_meshes.search({"q": ["crates"]})
         check("1.6b: plural query stays AND (crates -> crate)",
               _pl.get("mode") == "and" and _pl.get("exact", 0) >= 1,
               f"mode={_pl.get('mode')} exact={_pl.get('exact')}")
@@ -655,13 +656,13 @@ def main() -> int:
             "'[]',0,0,'','','[\"plaster\"]','{\"stems\":[\"plaster\"],"
             "\"themes\":[],\"facets\":{}}')")
         _cb.commit()
-        _tb = browse.api_textures_items({"q": ["brick zzzz"]})
+        _tb = api_textures.search({"q": ["brick zzzz"]})
         check("1.6c: textures 'brick zzzz' -> or-fallback, exact 0",
               _tb.get("mode") == "or-fallback" and _tb.get("exact") == 0
               and _tb["total"] >= 1,
               f"mode={_tb.get('mode')} exact={_tb.get('exact')} "
               f"total={_tb['total']}")
-        _ts = browse.api_textures_items({"q": ["stucco"]})
+        _ts = api_textures.search({"q": ["stucco"]})
         check("1.6c: related cluster only when no query word matches",
               not any(i["name"] == "Plaster Fixture" for i in _tb["items"])
               and any(i["name"] == "Plaster Fixture" for i in _ts["items"]),
@@ -672,8 +673,8 @@ def main() -> int:
 
         # 1.7: every texture file is indexed, previewable or not
         def _tex_files(q):
-            its = browse.api_textures_items({"q": [q], "size": ["100"]})
-            return [f for i in its["items"] for f in (browse.api_textures_item(
+            its = api_textures.search({"q": [q], "size": ["100"]})
+            return [f for i in its["items"] for f in (api_textures.item(
                 {"id": [str(i["id"])]}).get("files") or [])]
         _hf = _tex_files("hdri")
         check("1.7: q=hdri lists the HDR beside a subfolder",
@@ -769,8 +770,8 @@ def main() -> int:
                              1.0, 1.0, 1.0, 1.0, None))
         _cb.commit()
         try:
-            _nt = browse.api_meshes({"max_tri": ["1000"]})
-            _ns = browse.api_meshes({"sort": ["triangles"]})
+            _nt = api_meshes.search({"max_tri": ["1000"]})
+            _ns = api_meshes.search({"sort": ["triangles"]})
             _nt_ok = (not any(i["name"] == "FixtureNullTri"
                               for i in _nt["items"])
                       and _nt.get("unmeasured_excluded", 0) >= 1
@@ -794,7 +795,7 @@ def main() -> int:
 
         # 5. scanner rows survive a server-style rebuild
         meshes_import.import_meshes(dbp)
-        m3 = browse.api_meshes({})
+        m3 = api_meshes.search({})
         check("scan rows survive rebuild", m3["total"] == 5)
 
         # 5a. crawler rows + scan rows across TWO rebuilds (laptop-run
@@ -810,7 +811,7 @@ def main() -> int:
             "\n".join(json.dumps(x) for x in recs) + "\n", encoding="utf-8")
         meshes_import.import_meshes(dbp)
         meshes_import.import_meshes(dbp)      # the collision case
-        m4 = browse.api_meshes({})
+        m4 = api_meshes.search({})
         # 5 rows, not 6: the crawler row names crate.obj, a file the
         # scanner indexed too. One file keeps ONE row -- the richer one
         # (0.10; the scan row and the measured row disagreed on triangles
@@ -840,7 +841,7 @@ def main() -> int:
             cp_ok = True
         except UnicodeDecodeError:
             cp_ok = False
-        m5 = browse.api_meshes({})
+        m5 = api_meshes.search({})
         check("cp1252 jsonl survives the geometry rebuild",
               cp_ok and m5["total"] == 6, f"total={m5['total']}")
 
@@ -877,13 +878,13 @@ def main() -> int:
             [sys.executable,
              str(REPO / "service/asset_service" / "audio_import.py"), dbp],
             capture_output=True, text=True, cwd=str(REPO), timeout=120)
-        a_kept = browse.api_audio_items({"q": [""]})["total"]
+        a_kept = api_audio.search({"q": [""]})["total"]
         check("audio_import no-jsonl: exit 0, keeps scanner rows",
               r.returncode == 0 and a_kept >= 1
               and "no crawl index" not in (r.stdout or ""),     # not worth a line
               f"rc={r.returncode} kept={a_kept}")
 
-        a2 = browse.api_audio_items({"q": [""]})
+        a2 = api_audio.search({"q": [""]})
         check("A5: audio indexed from folders", a2["total"] >= 2,
               f"total={a2['total']}")
         cats = {i.get("cat") for i in a2["items"]}
@@ -938,15 +939,15 @@ def main() -> int:
         check("1.5: audio ids stable across imports",
               len(_ids1) == 2 and _ids1 == _ids2, f"{_ids1} -> {_ids2}")
         # 1.6a: stems come from the file's own name/category/sub only
-        _zq = browse.api_audio_items({"q": ["zqfixtureword"]})
+        _zq = api_audio.search({"q": ["zqfixtureword"]})
         check("1.6a: category keywords do not flood audio stems",
               _zq["total"] == 0 and _beep is not None
               and _beep[1] == "fixture alarms"          # index WAS read
               and "zqfixtureword" not in json.loads(_beep[0])["stems"],
               f"total={_zq['total']} row={_beep}")
         # 1.6c: audio + collection responses carry mode/exact
-        _ab = browse.api_audio_items({"q": ["beep"]})
-        _cm = browse.api_collection_items({"q": ["mill"]})
+        _ab = api_audio.search({"q": ["beep"]})
+        _cm = api_collection.search({"q": ["mill"]})
         check("1.6c: audio + collection carry mode/exact",
               _ab.get("mode") == "and" and _ab.get("exact", 0) >= 1
               and _cm.get("mode") == "and" and _cm.get("exact", 0) >= 1,
@@ -981,10 +982,10 @@ def main() -> int:
             text=True, cwd=str(REPO), timeout=120)
         check("scanner texture pass exit 0", r.returncode == 0,
               (r.stderr or "")[-80:])
-        t_after_scan = browse.api_textures_items({"q": [""]})["total"]
+        t_after_scan = api_textures.search({"q": [""]})["total"]
         _ti.import_textures(dbp)          # rebuild with root present
         _ti.import_textures(dbp)          # and again
-        t_after_rebuild = browse.api_textures_items({"q": [""]})["total"]
+        t_after_rebuild = api_textures.search({"q": [""]})["total"]
         check("texture sets survive double rebuild",
               t_after_rebuild >= t_after_scan and t_after_scan >= 2,
               f"scan={t_after_scan} rebuild={t_after_rebuild}")
@@ -1491,10 +1492,10 @@ def main() -> int:
         # 6c2. anim section token-bomb guard (every other section had
         # it; q=??? used to return the WHOLE library). q=walk>=1 proves
         # the section is non-empty, so the 0 is the guard, not emptiness
-        av = browse.api_anim_clips({"q": ["???"]})
+        av = api_anim.search({"q": ["???"]})
         check("anim q=??? -> 0 (token-bomb, animation section)",
               av["total"] == 0, f"total={av['total']}")
-        av2 = browse.api_anim_clips({"q": ["walk"]})
+        av2 = api_anim.search({"q": ["walk"]})
         check("anim q=walk still finds clips (non-vacuous)",
               av2["total"] >= 1, f"total={av2['total']}")
 

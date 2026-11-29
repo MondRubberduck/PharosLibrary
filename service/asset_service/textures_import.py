@@ -34,7 +34,6 @@ MAIN_NAME = "4K_Textures_Gumroad"
 GROUP_MAIN = "4K Textures Gumroad"
 GROUP_MISC = "Misc"
 
-DISPLAY_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 FILE_EXT = kinds.IMAGE
 
 TEXTURES_DDL = """
@@ -151,12 +150,6 @@ def _family_base(stem: str) -> str:
     return base.strip("_ ") or stem.lower()
 
 
-def _pretty(base: str) -> str:
-    parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", base).replace("_", " ").split()
-    out = " ".join(p for p in parts if p)
-    return out[:1].upper() + out[1:] if out else base
-
-
 def _is_macos_meta(f: Path) -> bool:
     """macOS metadata, not an asset (scanner.py skips the same names)."""
     return f.name.startswith("._") or f.name == ".DS_Store"
@@ -253,13 +246,13 @@ def _record_from_dir(d: Path, grp: str, sub: str) -> dict | None:
         return None
     if not all_files:
         return None
-    images = sorted((f for f in all_files if f.suffix.lower() in DISPLAY_EXT),
+    images = sorted((f for f in all_files if f.suffix.lower() in kinds.WEB_IMAGE),
                     key=lambda p: p.name.lower())
     sizes = {f.name: f.stat().st_size for f in all_files if f.is_file()}
     # a set without a preview image is still a set (empty thumb, like
     # loose families): HDR/EXR panoramas were silently dropped here
     facts = _facts(d, sizes, images)
-    return {"name": _pretty(d.name), "grp": grp, "sub": sub,
+    return {"name": tm.pretty(d.name), "grp": grp, "sub": sub,
             "folder": d.as_posix(),
             "files": json.dumps([f.as_posix() for f in all_files]),
             "images": json.dumps([i.as_posix() for i in images]),
@@ -285,14 +278,14 @@ def _families(d: Path, grp: str, sub: str) -> list:
         base = _family_base(f.stem)
         fam = families.setdefault(base, {"files": [], "images": []})
         fam["files"].append(f)
-        if f.suffix.lower() in DISPLAY_EXT:
+        if f.suffix.lower() in kinds.WEB_IMAGE:
             fam["images"].append(f)
     out = []
     for base, fam in sorted(families.items()):
         displayable = sorted(fam["images"], key=lambda p: p.name.lower())
         sizes = {f.name: f.stat().st_size for f in fam["files"]}
         out.append({
-            "name": _pretty(base), "grp": grp,
+            "name": tm.pretty(base), "grp": grp,
             "sub": sub, "folder": d.as_posix(),
             "files": json.dumps([f.as_posix() for f in fam["files"]]),
             "images": json.dumps([i.as_posix() for i in displayable]),

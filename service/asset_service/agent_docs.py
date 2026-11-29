@@ -3,6 +3,7 @@
 Writes into `<library_root>/<agent_files>/`:
     AGENT_START_HERE.md  the read-first orientation for any coding agent
     AGENT_API.md         the HTTP API reference
+    SCENE_BUILD.md       the scene file format and the build command
 
 Every count in these files is queried from the live registry at generation
 time (the 2026-09-17 audit found 17+ hand-maintained counts drifting in
@@ -565,10 +566,10 @@ def generate(db_path: str | None = None, repo_hint: str | None = None) -> list[P
         base=base, py=py, **c)
     api = (API_TEMPLATE.replace("{generated}", stamp)
            .replace("http://127.0.0.1:8765", base))
-    from .doctor import _find_blender
+    from .doctor import find_blender
     scene = SCENE_TEMPLATE.format(
         generated=stamp, repo=repo, base=base, py=py,
-        blender=_find_blender() or "blender")
+        blender=find_blender() or "blender")
 
     paths = []
     for name, body in (("AGENT_START_HERE.md", start), ("AGENT_API.md", api),
@@ -585,8 +586,8 @@ def run_docs(argv=None) -> int:
     # ignored entirely) -- consume the standard flags honestly
     if any(a in ("-h", "--help") for a in argv):
         print("usage: python pharos.py docs\n"
-              "  regenerate AGENT_START_HERE.md / AGENT_API.md into the "
-              "library's _Agent_Files with live counts")
+              "  regenerate AGENT_START_HERE.md, AGENT_API.md and SCENE_BUILD.md "
+              "in the library's _Agent_Files with live counts")
         return 0
     for p in generate():
         print(f"wrote {p}")

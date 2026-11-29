@@ -21,7 +21,6 @@ import hashlib
 import os
 import re
 import struct
-from pathlib import Path
 
 _BINARY = b"Kaydara FBX Binary"
 _MODEL = b"\x00\x01ModelS"     # end of a Model's name + tag of the type string
@@ -136,6 +135,15 @@ def overlap(a, b) -> float:
     return len(a & b) / min(len(a), len(b))
 
 
+def fits(clip_names, body_names) -> bool:
+    """Whether a character with `body_names` can play a clip animating
+    `clip_names`. Overlap alone lets a one-bone prop that owns a "root"
+    match every rig with a "root": a body also needs a quarter of the
+    clip's bone count (a quarter, so a finger-less lean rig still fits)."""
+    return (overlap(clip_names, body_names) >= _MATCH
+            and 4 * len(body_names) >= len(clip_names))
+
+
 def describe(path) -> dict | None:
     """{"bones": n, "family": ..., "signature": ...}; None when the file
     holds no readable skeleton."""
@@ -144,7 +152,7 @@ def describe(path) -> dict | None:
             "signature": signature(names)} if names else None
 
 
-def _names(path, cache) -> list[str]:
+def cached_names(path, cache) -> list[str]:
     """bone_names through the optional cache. Size and mtime are part of
     the key, so a changed file is read again instead of answered stale."""
     if cache is None:
@@ -158,70 +166,3 @@ def _names(path, cache) -> list[str]:
         cache[key] = bone_names(path)
     return cache[key]
 
-
-def _subfolder(folder, clip) -> str:
-    """First folder level below `folder` on the way to the clip; "" when
-    the clip sits directly in it (or not below it at all)."""
-    try:
-        parts = Path(clip).relative_to(folder).parts
-    except ValueError:
-        return ""
-    return parts[0] if len(parts) > 1 else ""
-
-
-def pack_skeletons(clips_by_folder, bodies, cache=None) -> dict:
-    """Skeleton(s) of each animation folder and the characters they fit.
-
-    clips_by_folder: {folder path: [clip paths below it]}; bodies: paths
-    of candidate character files. Returns {folder: [record, ...]}, one
-    record per distinct skeleton, [] when no clip is readable:
-        {"family", "bones", "signature",
-         "subfolders": direct sub-folders it was found in ("" = the
-                       folder itself),
-         "clips": clip count of those (counted, not each one opened),
-         "bodies": the given bodies sharing >= 70 % of the bone names}
-
-    At most two clips (first and last by name) are opened per direct
-    sub-folder: packs keep one skeleton per sub-folder in practice, so
-    two variants in two sub-folders show up as two records while a
-    2,000-clip library costs a few dozen file reads.
-
-    cache: optional dict the caller may persist; filled and used here,
-    keyed (path, size, mtime_ns) -> list of bone names.
-    """
-    body_names = {str(b): _names(b, cache) for b in bodies}
-    out = {}
-    for folder, clips in clips_by_folder.items():
-        by_sub: dict[str, list[str]] = {}
-        # sub-folder looked up once per directory, not per clip: pathlib
-        # on every clip was 5/6 of a cached run over 1,900 clips
-        sub_of: dict[str, str] = {}
-        for clip in sorted(str(c) for c in clips):
-            d = os.path.dirname(clip)
-            if d not in sub_of:
-                sub_of[d] = _subfolder(folder, clip)
-            by_sub.setdefault(sub_of[d], []).append(clip)
-        records: dict[str, dict] = {}
-        for sub in sorted(by_sub):
-            group = by_sub[sub]
-            for clip in dict.fromkeys((group[0], group[-1])):
-                names = _names(clip, cache)
-                if not names:
-                    continue
-                sig = signature(names)
-                if sig not in records:
-                    records[sig] = {
-                        "family": family(names), "bones": len(names),
-                        "signature": sig, "subfolders": [], "clips": 0,
-                        # overlap alone lets a one-bone prop that owns a
-                        # "root" match every rig with a "root": a body
-                        # also needs a quarter of the clip's bone count
-                        # (a quarter, so a finger-less lean rig still fits)
-                        "bodies": [b for b, bn in body_names.items()
-                                   if overlap(names, bn) >= _MATCH
-                                   and 4 * len(bn) >= len(names)]}
-                if sub not in records[sig]["subfolders"]:
-                    records[sig]["subfolders"].append(sub)
-                    records[sig]["clips"] += len(group)
-        out[folder] = list(records.values())
-    return out

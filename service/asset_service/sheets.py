@@ -21,22 +21,20 @@ import os
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from asset_service import config, library_map, measure        # noqa: E402
+from asset_service import config, library_keys, library_map
+from asset_service.doctor import find_blender
+from asset_service.kinds import CARD_RE, COLLIDER_RE
 
 TILE = 256
 COLUMNS = 6
 LIMIT = 36
 _SCRIPT = Path(__file__).resolve().parent / "blender_render.py"
 _SHEET_KINDS = ("3d-assets", "unreal", "blender", "unity")
-_COLLIDER_RE = re.compile(r"(?:^|[^a-z0-9])(?:ucx|ubx|ucp|usp|collider|collision)(?:[^a-z0-9]|$)", re.I)
-_CARD_RE = re.compile(r"impost[eo]r", re.I)
 
 
 # ------------------------------------------------------------------- paths
@@ -230,13 +228,6 @@ def compose(keys: list, out_png, columns: int = COLUMNS, tile: int = TILE) -> in
     return placed
 
 
-# ---------------------------------------------------------- picking keys
-def _lib_rel(root: Path, path: str) -> str:
-    p = (path or "").replace("\\", "/")
-    base = root.as_posix().rstrip("/") + "/"
-    return p[len(base):] if p.lower().startswith(base.lower()) else p
-
-
 def key_file(root: Path, key: str) -> tuple:
     """(absolute path, object name or None) of a mesh key."""
     rel, _, obj = key.partition("#")
@@ -263,23 +254,19 @@ def mesh_keys(db_path, root: Path, rows_map: dict | None = None) -> dict:
             "FROM meshes WHERE on_disk = 1 AND fbx != ''")]
     finally:
         conn.close()
-    count: dict = {}
-    for r in rows:
-        r["_rel"] = _lib_rel(root, r["fbx"])
-        count[r["_rel"].lower()] = count.get(r["_rel"].lower(), 0) + 1
+    library_keys.mesh_keys(rows, root)
     out: dict = {}
     for r in rows:
-        key = r["_rel"] + ("#" + (r["object_name"] or r["name"] or "")
-                           if count[r["_rel"].lower()] > 1 else "")
-        node = look.node(r["_rel"])
+        key, rel = r["key"], r["_file"]
+        node = look.node(rel)
         if not node:
             continue
         try:
             facts = json.loads(r["facts"] or "{}") or {}
         except ValueError:
             facts = {}
-        inner = r["_rel"][len(node["folder"]) + 1:] if r["_rel"].lower().startswith(
-            node["folder"].lower() + "/") else r["_rel"]
+        inner = rel[len(node["folder"]) + 1:] if rel.lower().startswith(
+            node["folder"].lower() + "/") else rel
         sub = inner.split("/")[0] if "/" in inner else ""
         out.setdefault(node["folder"], []).append((key, r["name"] or "", r["triangles"] or 0, facts, sub))
     return out
@@ -294,7 +281,7 @@ def pick_keys(entries: list, limit: int = LIMIT) -> list:
     good = []
     for key, name, tris, facts, sub in entries:
         text = f"{name} {key.partition('#')[0].rsplit('/', 1)[-1]} {key.partition('#')[2]}"
-        if facts.get("lod_level") or _COLLIDER_RE.search(text) or _CARD_RE.search(text) \
+        if facts.get("lod_level") or COLLIDER_RE.search(text) or CARD_RE.search(text) \
                 or facts.get("collision"):
             continue
         group = facts.get("variant_group") or facts.get("lod_group") or re.sub(
@@ -317,12 +304,6 @@ def pick_keys(entries: list, limit: int = LIMIT) -> list:
                 if len(picked) >= limit:
                     break
     return picked
-
-
-# ------------------------------------------------------------- rendering
-def find_blender() -> str:
-    from asset_service.doctor import _find_blender
-    return _find_blender()
 
 
 _MAX_RESTARTS = 6           # Blender runs per batch after crashes
@@ -434,7 +415,7 @@ def build_sheets(db_path, root, folders=None, force: bool = False, limit: int = 
         nodes = [f for f in nodes if f.lower() in want]
     blender = blender if blender is not None else find_blender()
     index = load_index()
-    stats = {"sheets": 0, "skipped": 0, "tiles": 0, "failed": 0, "nodes": [], "missing": []}
+    stats = {"sheets": 0, "skipped": 0, "tiles": 0, "failed": 0, "nodes": []}
     for folder in sorted(nodes, key=str.lower):
         keys = pick_keys(per_node[folder], limit)
         if not keys:
@@ -464,8 +445,6 @@ def build_sheets(db_path, root, folders=None, force: bool = False, limit: int = 
         stats["sheets"] += 1
         log(f"  sheet: {placed} of {len(keys)} tiles -> {sheet_path(folder)}"
             + (f"  ({len(failed)} failed)" if failed else ""))
-    if not blender and stats["nodes"] and not dry_run:
-        stats["missing"].append("blender")
     return stats
 
 

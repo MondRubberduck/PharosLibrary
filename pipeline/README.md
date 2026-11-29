@@ -63,8 +63,8 @@ cd ../.. && python pharos.py ingest  # builds _Agent_Files/kb3d_models.jsonl and
 ```
 
 Blender is found through `BLENDER_EXE`, then PATH, then the newest
-install. The kits root is `kitbash_root` in the config or
-`PHAROS_KB3D_ROOT`. `PHAROS_MAP_FOLDERS` (library-relative folders,
+install. The kits root is `kitbash_root` in the config (`ingest` writes
+it from the library map) or `PHAROS_KB3D_ROOT`. `PHAROS_MAP_FOLDERS` (library-relative folders,
 `os.pathsep`-separated) limits chains 2 and 3 to those folders;
 `pharos.py extract` sets it from the map. One Blender process per file:
 the threaded FBX importer crashes when batched.
@@ -85,8 +85,11 @@ cd ../.. && python pharos.py ingest  # imports the records
 Chain 3 covers every top-level folder that `pharos.py ingest` does not
 handle itself (the animation section, the scan folders, converted packs
 and exported kits): in practice the `.blend` folders ingest asked about.
-`indexer_skip_dirs` in the config leaves a folder out; to narrow a run
-that was too broad, delete `<library>/_Agent_Files/native_models.jsonl`
+A top-level folder the library map leaves out is skipped: the chain
+reads `indexer_skip_dirs` from the config, which `pharos.py ingest`,
+`extract` and `map apply` write from the map (after `map set "<folder>"
+include=no`, run `pharos.py map apply` before a hand-run chain). To
+narrow a run that was too broad, delete `<library>/_Agent_Files/native_models.jsonl`
 first (a near-empty result never replaces a large live index on its
 own). Both Blender chains measure through
 `service/asset_service/blender_measure.py`, the same record shape

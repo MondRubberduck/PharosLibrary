@@ -580,10 +580,7 @@ def _context(e: dict, pack: str, mats) -> tuple:
 
 
 def _pretty(stem: str) -> str:
-    s = re.sub(r"^(SM_|SK_|S_|KB3D_[A-Z]{3}_)", "", stem)
-    parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s).replace("_", " ").split()
-    out = " ".join(p for p in parts if p)
-    return out[:1].upper() + out[1:] if out else stem
+    return tm.pretty(re.sub(r"^(SM_|SK_|S_|KB3D_[A-Z]{3}_)", "", stem), stem)
 
 
 def _record(e: dict, recipe: dict, bbox_min, bbox_max,
@@ -598,12 +595,7 @@ def _record(e: dict, recipe: dict, bbox_min, bbox_max,
     if suspect:
         bbox = [0, 0, 0]
     mats = e.get("materials")
-    if isinstance(mats, list):
-        mat_json = json.dumps(mats, ensure_ascii=False)
-        mat_count = len(mats)
-    else:
-        mat_json = json.dumps([], ensure_ascii=False)
-        mat_count = int(mats or 0)
+    mat_json = json.dumps(mats if isinstance(mats, list) else [], ensure_ascii=False)
     texs = e.get("texture_files") or []
     pack = e.get("pack") or ""
     # a row without its own source takes the one of the index file it came
@@ -651,14 +643,13 @@ def _record(e: dict, recipe: dict, bbox_min, bbox_max,
         "bbox_z": bbox[2] if len(bbox) > 2 else 0,
         "max_dim": 0 if suspect else
                    (e.get("max_dim_m") or (max(bbox) if bbox else 0)),
-        "materials": mat_json, "mat_count": mat_count,
+        "materials": mat_json,
         "texture_count": len(texs),
         # the flat per-pack list is NOT stored any more: nothing reads it
         # (the recipe carries the real per-slot files) and it was 13 MB of
         # repeated absolute paths in a 99 MB registry. The count stays.
         "texture_files": "[]",
         "tags": tags, "meta": meta,
-        "raw_name": name,
         "object_name": name or None,
         "asset_path": (e.get("asset_path") or None),
         "recipe": json.dumps(recipe, ensure_ascii=False,
@@ -787,23 +778,7 @@ def import_meshes(db_path: str | Path) -> int:
         for src in _sources():
             if not src.is_file():
                 continue
-            # cp1252/latin-1 fallback: strict utf-8 aborted the whole
-            # geometry rebuild when a crawler jsonl carried one
-            # non-UTF-8 filename byte (audio_import hit this first and
-            # got the chain; meshes never did)
-            raw = src.read_bytes()
-            text = None
-            for enc in ("utf-8", "cp1252", "latin-1"):
-                try:
-                    text = raw.decode(enc)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            if text is None:
-                print(f"meshes import: skipping undecodable {src}",
-                      flush=True)
-                continue
-            for line in text.splitlines():
+            for line in tm.decode(src.read_bytes()).splitlines():
                     line = line.strip()
                     if not line:
                         continue
@@ -823,7 +798,6 @@ def import_meshes(db_path: str | Path) -> int:
                     lo, hi = _bbox_pair(e, raw_index)
                     r = _record(e, recipe, lo, hi,
                                 JSONL_SOURCE.get(src.name, ""))
-                    raw = r.pop("raw_name")
                     conn.execute(INSERT_SQL, (
                         r["name"], r["pack"], r["source"], r["kind"], r["fbx"],
                         r["on_disk"], r["bytes"], r["triangles"], r["vertices"],
@@ -850,7 +824,7 @@ def import_meshes(db_path: str | Path) -> int:
             # real paths on both sides: a junction, a symlink or a mapped
             # drive spells one file two ways (the index writers keep the
             # config's spelling, the scanner the resolved one)
-            from asset_service.db import _norm_path, _real_path
+            from asset_service.db import _real_path
             covered = {_real_path(r[0]) for r in conn.execute(
                 "SELECT fbx FROM meshes WHERE fbx IS NOT NULL AND fbx != ''")}
             seen: set = set()

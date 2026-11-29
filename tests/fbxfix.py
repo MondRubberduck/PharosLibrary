@@ -3,6 +3,8 @@ record headers. Nodes are (name, [props], [children]); props are made
 with S(), I(), L(), D(), darr(), iarr(), farr().
 
     fbx_bytes([geometry(...), global_settings(up="Y", unit=1.0), ...])
+
+And png(): a real PNG file of any size.
 """
 
 import struct
@@ -163,3 +165,19 @@ def box_mesh(size=100.0, base=0.0, uv_layers=1, gid=1000):
     for q in quads:
         polys += [q[0], q[1], q[2], ~q[3]]
     return geometry(v, polys, gid=gid, uv_layers=uv_layers)
+
+
+def png(w=1, h=1):
+    """A real PNG of one flat colour (the other fixture the suites and
+    the Blender-side checks share; it lives here so Blender need not
+    import a whole test suite for it)."""
+    import zlib
+
+    def chunk(t, d):
+        c = t + d
+        return (struct.pack(">I", len(d)) + c
+                + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x10\x20\x30" * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
